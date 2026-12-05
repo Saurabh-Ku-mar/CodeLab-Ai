@@ -6,6 +6,7 @@ import { formatCode, minifyCode } from '../lib/formatter';
 import { detectLanguageFromPath, LANGUAGE_REGISTRY } from '../lib/languages';
 import { instantiateProjectFromTemplate, PROJECT_TEMPLATES } from '../lib/templates';
 import { exportProjectToZip, importProjectFromZip, sanitizeZipEntryPath } from '../lib/zip';
+import { KEYBOARD_SHORTCUTS, SHORTCUT_CATEGORIES } from '../lib/shortcuts';
 import { useIdeStore } from '../store/useIdeStore';
 
 describe('Language Registry & Detection', () => {
@@ -149,5 +150,20 @@ describe('IDE Store File Management', () => {
     store.deleteFileOrFolder('src/math-copy.ts', false);
     proj = useIdeStore.getState().activeProject!;
     expect(proj.files.some((f) => f.path === 'src/math-copy.ts')).toBe(false);
+  });
+});
+
+describe('Keyboard Shortcuts Registry', () => {
+  it('covers all categories with unique IDs and non-empty key sequences', () => {
+    const ids = new Set<string>();
+    for (const cat of SHORTCUT_CATEGORIES) {
+      expect(KEYBOARD_SHORTCUTS.some((s) => s.category === cat)).toBe(true);
+    }
+    for (const item of KEYBOARD_SHORTCUTS) {
+      expect(ids.has(item.id)).toBe(false);
+      ids.add(item.id);
+      expect(item.keys.length).toBeGreaterThan(0);
+      expect(item.action.trim().length).toBeGreaterThan(0);
+    }
   });
 });

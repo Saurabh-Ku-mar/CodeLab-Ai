@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { Keyboard, Menu, Moon, Sun, X } from 'lucide-react';
 import { AiAssistantPanel } from './components/AiAssistantPanel';
 import { DocsView, HomeView, ProjectsView, SettingsView, TemplatesView } from './components/AppViews';
 import { DevToolsView } from './components/DevToolsView';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { PlaygroundWorkspace } from './components/PlaygroundWorkspace';
 import { useIdeStore } from './store/useIdeStore';
 import type { AppSection } from './types/ide';
@@ -27,10 +28,59 @@ export default function App() {
   const updateSettings = useIdeStore((s) => s.updateSettings);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTextInput = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            target.closest('.cm-editor'))
+      );
+
+      // Alt + K: Toggle Keyboard Shortcuts modal anywhere
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // Shift + ? outside text inputs / CodeMirror editor
+      if (!isTextInput && e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // Alt + T: Toggle Dark / Light theme
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
+        return;
+      }
+
+      // Alt + 1..8: Global section navigation
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const idx = Number(e.key) - 1;
+        if (idx >= 0 && idx < NAV_ITEMS.length) {
+          e.preventDefault();
+          setActiveSection(NAV_ITEMS[idx].id);
+          setMobileMenuOpen(false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [settings.theme, updateSettings, setActiveSection]);
 
   if (!initialized) {
     return (
@@ -74,10 +124,21 @@ export default function App() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label="Open keyboard shortcuts"
+            title="Keyboard shortcuts (Alt + K)"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+          >
+            <Keyboard className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() =>
               void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
             }
             aria-label="Toggle color theme"
+            title="Toggle color theme (Alt + T)"
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
           >
             {settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -132,7 +193,7 @@ export default function App() {
         ) : activeSection === 'devtools' ? (
           <DevToolsView />
         ) : activeSection === 'docs' ? (
-          <DocsView />
+          <DocsView onOpenShortcuts={() => setShortcutsOpen(true)} />
         ) : activeSection === 'settings' ? (
           <SettingsView />
         ) : (
@@ -143,6 +204,11 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </div>
   );
 }

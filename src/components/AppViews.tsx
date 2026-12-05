@@ -401,7 +401,7 @@ export const TemplatesView: React.FC = () => {
   );
 };
 
-export const DocsView: React.FC = () => {
+export const DocsView: React.FC<{ onOpenShortcuts?: () => void }> = ({ onOpenShortcuts }) => {
   return (
     <div className="mx-auto max-w-4xl space-y-8 px-4 py-8 md:px-6">
       <div>
@@ -413,7 +413,18 @@ export const DocsView: React.FC = () => {
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-        <h2 className="text-base font-semibold">Keyboard Shortcuts</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Keyboard Shortcuts</h2>
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
+            >
+              View All Shortcuts (Alt + K)
+            </button>
+          )}
+        </div>
         <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
           <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
             <span>Save &amp; Snapshot</span>
@@ -428,8 +439,8 @@ export const DocsView: React.FC = () => {
             <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + F</kbd>
           </div>
           <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
-            <span>Undo / Redo</span>
-            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + Z / Y</kbd>
+            <span>All Editor &amp; Navigation Shortcuts</span>
+            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Alt + K</kbd>
           </div>
         </div>
       </section>
