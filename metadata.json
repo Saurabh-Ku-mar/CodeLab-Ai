@@ -1,0 +1,6 @@
+{
+  "name": "CodeLab AI",
+  "description": "Production-ready online coding playground and web IDE with multi-file editing, sandboxed live preview, Python WebAssembly execution, developer tools, and server-side AI coding assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

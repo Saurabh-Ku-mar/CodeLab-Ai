@@ -1,0 +1,578 @@
+import React, { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  CloudOff,
+  Copy,
+  Download,
+  FileCode2,
+  FolderPlus,
+  Play,
+  Plus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wrench,
+} from 'lucide-react';
+import { ALL_LANGUAGES } from '../lib/languages';
+import { PROJECT_TEMPLATES } from '../lib/templates';
+import { exportProjectToZip, importProjectFromZip, triggerBlobDownload } from '../lib/zip';
+import { useIdeStore } from '../store/useIdeStore';
+
+export const HomeView: React.FC = () => {
+  const projects = useIdeStore((s) => s.projects);
+  const setActiveSection = useIdeStore((s) => s.setActiveSection);
+  const openProject = useIdeStore((s) => s.openProject);
+  const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-12 px-4 py-8 md:px-6 md:py-12">
+      {/* Hero */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 md:p-10 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <div className="max-w-2xl">
+          <p className="text-xs font-semibold tracking-wide text-cyan-600 dark:text-cyan-400">
+            Browser-Native Multi-File Web IDE
+          </p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 md:text-4xl dark:text-[#F1F5F9]" style={{ textWrap: 'balance' }}>
+            Build, execute, and debug web &amp; Python projects directly in your browser.
+          </h1>
+          <p className="mt-4 text-sm leading-relaxed text-slate-600 md:text-base dark:text-[#A8B6C8]">
+            CodeLab AI combines a CodeMirror 6 multi-file editor, origin-isolated sandboxed preview, on-demand Pyodide Python execution, 17 developer utilities, local IndexedDB persistence, and optional server-side AI assistance.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveSection('playground')}
+              className="flex items-center gap-2 rounded-lg bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500"
+            >
+              <Play className="h-4 w-4" />
+              <span>Open Playground</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('templates')}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
+            >
+              <span>Browse 11 Templates</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Capabilities Grid */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+          <FileCode2 className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+          <h2 className="mt-3 text-sm font-semibold">20 Language Modes</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+            Syntax highlighting for HTML, CSS, SCSS, JS, TS, JSX, TSX, Python, C/C++, Java, Rust, Go, SQL, and more.
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+          <ShieldCheck className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+          <h2 className="mt-3 text-sm font-semibold">Sandboxed Execution</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+            Web apps run in opaque-origin iframes with console/network inspection; Python executes inside an isolated Pyodide Web Worker.
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+          <Wrench className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+          <h2 className="mt-3 text-sm font-semibold">17 Developer Tools</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+            HTML/CSS validators, JSON formatter, minifier, regex tester, diff viewer, color contrast checker, and project search.
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+          <Sparkles className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+          <h2 className="mt-3 text-sm font-semibold">Optional AI Assistant</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+            Generate, explain, debug, refactor, and test code with diff review before applying changes.
+          </p>
+        </div>
+      </section>
+
+      {/* Recent Projects */}
+      <section>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Recent Local Projects</h2>
+          <button
+            type="button"
+            onClick={() => setActiveSection('projects')}
+            className="text-xs font-medium text-cyan-600 hover:underline dark:text-cyan-400"
+          >
+            Manage all projects
+          </button>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {projects.slice(0, 3).map((proj) => (
+            <button
+              key={proj.id}
+              type="button"
+              onClick={() => void openProject(proj.id)}
+              className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-cyan-500/50 dark:border-[#1E2D45] dark:bg-[#091426]"
+            >
+              <div className="font-semibold text-slate-900 dark:text-[#F1F5F9]">{proj.name}</div>
+              <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-[#A8B6C8]">
+                {proj.description}
+              </p>
+              <div className="mt-3 text-xs text-slate-500 dark:text-[#718096]">
+                {proj.files.length} files · Updated {new Date(proj.updatedAt).toLocaleDateString()}
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Quick Start Templates */}
+      <section>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Quick Start Templates</h2>
+          <button
+            type="button"
+            onClick={() => setActiveSection('templates')}
+            className="text-xs font-medium text-cyan-600 hover:underline dark:text-cyan-400"
+          >
+            View all 11 templates
+          </button>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {PROJECT_TEMPLATES.slice(0, 4).map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => void createProjectFromTemplate(tpl.id)}
+              className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-cyan-500/50 dark:border-[#1E2D45] dark:bg-[#091426]"
+            >
+              <div className="text-xs font-medium text-cyan-600 dark:text-cyan-400">{tpl.category}</div>
+              <div className="mt-1 font-semibold text-slate-900 dark:text-[#F1F5F9]">{tpl.name}</div>
+              <p className="mt-1 text-xs text-slate-600 dark:text-[#A8B6C8]">{tpl.description}</p>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+export const ProjectsView: React.FC = () => {
+  const projects = useIdeStore((s) => s.projects);
+  const openProject = useIdeStore((s) => s.openProject);
+  const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
+  const createImportedProject = useIdeStore((s) => s.createImportedProject);
+  const duplicateProject = useIdeStore((s) => s.duplicateProject);
+  const deleteProjectById = useIdeStore((s) => s.deleteProjectById);
+
+  const [query, setQuery] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const supabaseConfigured = Boolean(
+    import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
+  );
+
+  const filtered = projects.filter(
+    (p) =>
+      p.name.toLowerCase().includes(query.toLowerCase()) ||
+      p.description.toLowerCase().includes(query.toLowerCase())
+  );
+
+  const handleZipImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    try {
+      const imported = await importProjectFromZip(file);
+      await createImportedProject(imported.name, imported.files, imported.folders);
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : 'ZIP import failed.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-[#F1F5F9]">My Projects</h1>
+          <p className="mt-1 text-xs text-slate-600 dark:text-[#A8B6C8]">
+            Stored locally in IndexedDB with automatic saving and ZIP import/export.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            onChange={(e) => void handleZipImport(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#1E2D45] dark:bg-[#091426] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Import ZIP</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void createProjectFromTemplate('blank-html', `Project ${projects.length + 1}`)}
+            className="flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Project</span>
+          </button>
+        </div>
+      </div>
+
+      {importError && (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+          {importError}
+        </div>
+      )}
+
+      {/* Search */}
+      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <Search className="h-4 w-4 text-slate-400" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search local projects..."
+          className="w-full bg-transparent text-xs focus:outline-none"
+        />
+      </div>
+
+      {/* Project List */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {filtered.map((proj) => (
+          <div
+            key={proj.id}
+            className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]"
+          >
+            <div>
+              <button
+                type="button"
+                onClick={() => void openProject(proj.id)}
+                className="text-left text-base font-semibold text-slate-900 hover:text-cyan-600 dark:text-[#F1F5F9] dark:hover:text-cyan-400"
+              >
+                {proj.name}
+              </button>
+              <p className="mt-1 text-xs text-slate-600 dark:text-[#A8B6C8]">{proj.description}</p>
+              <div className="mt-3 text-xs text-slate-500 dark:text-[#718096]">
+                {proj.files.length} files · {new Date(proj.updatedAt).toLocaleString()}
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-[#1E2D45]">
+              <button
+                type="button"
+                onClick={() => void openProject(proj.id)}
+                className="text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
+              >
+                Open IDE
+              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const blob = await exportProjectToZip(proj);
+                    triggerBlobDownload(blob, `${proj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.zip`);
+                  }}
+                  title="Export ZIP"
+                  className="rounded p-1.5 text-slate-500 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void duplicateProject(proj.id)}
+                  title="Duplicate Project"
+                  className="rounded p-1.5 text-slate-500 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteProjectById(proj.id)}
+                  title="Delete Project"
+                  className="rounded p-1.5 text-rose-500 hover:bg-rose-500/10"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Optional Cloud Sync Status */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <div className="flex items-start gap-3">
+          <CloudOff className="mt-0.5 h-5 w-5 text-slate-400" />
+          <div>
+            <h2 className="text-sm font-semibold">Optional Cloud Sync</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+              {supabaseConfigured
+                ? 'Supabase environment detected. Cloud sync endpoints are enabled.'
+                : 'Cloud sync is optional and currently unconfigured (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are not set). Your projects are safely persisted locally in browser IndexedDB and can be exported as ZIP archives at any time.'}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const TemplatesView: React.FC = () => {
+  const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
+  const [category, setCategory] = useState<'All' | 'Web' | 'Application' | 'UI Page' | 'Python'>('All');
+
+  const categories = ['All', 'Web', 'Application', 'UI Page', 'Python'] as const;
+  const filtered =
+    category === 'All'
+      ? PROJECT_TEMPLATES
+      : PROJECT_TEMPLATES.filter((t) => t.category === category);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-[#F1F5F9]">Starter Templates</h1>
+          <p className="mt-1 text-xs text-slate-600 dark:text-[#A8B6C8]">
+            Create a complete, editable multi-file project from any starter template.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-[#091426]">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategory(cat)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                category === cat
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8]'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {filtered.map((tpl) => (
+          <div
+            key={tpl.id}
+            className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]"
+          >
+            <div>
+              <div className="text-xs font-medium text-cyan-600 dark:text-cyan-400">
+                {tpl.category} · {tpl.files.length} files
+              </div>
+              <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                {tpl.name}
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+                {tpl.description}
+              </p>
+              <div className="mt-3 font-mono text-[11px] text-slate-500 dark:text-[#718096]">
+                {tpl.files.map((f) => f.path).join(' · ')}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void createProjectFromTemplate(tpl.id)}
+              className="mt-4 flex items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>Use Template</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const DocsView: React.FC = () => {
+  return (
+    <div className="mx-auto max-w-4xl space-y-8 px-4 py-8 md:px-6">
+      <div>
+        <div className="flex items-center gap-2 text-cyan-600 dark:text-cyan-400">
+          <BookOpen className="h-4 w-4" />
+          <span className="text-xs font-semibold">Documentation</span>
+        </div>
+        <h1 className="mt-1 text-2xl font-bold">CodeLab AI Architecture &amp; Runtimes</h1>
+      </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <h2 className="text-base font-semibold">Keyboard Shortcuts</h2>
+        <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+          <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
+            <span>Save &amp; Snapshot</span>
+            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + S</kbd>
+          </div>
+          <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
+            <span>Run Project</span>
+            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + Enter</kbd>
+          </div>
+          <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
+            <span>Find &amp; Replace</span>
+            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + F</kbd>
+          </div>
+          <div className="flex justify-between rounded border border-slate-100 p-2 dark:border-[#1E2D45]">
+            <span>Undo / Redo</span>
+            <kbd className="font-mono text-cyan-600 dark:text-cyan-400">Ctrl / Cmd + Z / Y</kbd>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <h2 className="text-base font-semibold">Security &amp; Sandboxed Execution Model</h2>
+        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+          <li>Preview iframes run with <code>sandbox=&quot;allow-scripts allow-forms allow-modals&quot;</code> and strictly omit <code>allow-same-origin</code>, giving user code an opaque <code>null</code> origin isolated from parent storage and cookies.</li>
+          <li>Communication between preview and IDE uses <code>window.postMessage</code> validated with a per-run nonce token.</li>
+          <li>ZIP imports enforce size limits (10 MB compressed / 25 MB uncompressed), binary rejection, and path traversal filtering.</li>
+          <li>Optional AI API keys remain strictly server-side behind <code>/api/ai/*</code> with rate limiting and payload validation.</li>
+        </ul>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <h2 className="text-base font-semibold">Supported Languages &amp; Runtimes</h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 dark:border-[#1E2D45] dark:text-[#718096]">
+                <th className="py-2 pr-4">Language</th>
+                <th className="py-2 pr-4">Execution</th>
+                <th className="py-2">Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ALL_LANGUAGES.map((lang) => (
+                <tr key={lang.id} className="border-b border-slate-100 dark:border-[#101D30]">
+                  <td className="py-2 pr-4 font-medium">{lang.label}</td>
+                  <td className="py-2 pr-4">
+                    {lang.executable ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">Supported</span>
+                    ) : (
+                      <span className="text-slate-500 dark:text-[#718096]">Highlight / Edit</span>
+                    )}
+                  </td>
+                  <td className="py-2 text-slate-600 dark:text-[#A8B6C8]">{lang.runtimeDescription}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+};
+
+export const SettingsView: React.FC = () => {
+  const settings = useIdeStore((s) => s.settings);
+  const updateSettings = useIdeStore((s) => s.updateSettings);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 px-4 py-8 md:px-6">
+      <h1 className="text-2xl font-bold text-slate-900 dark:text-[#F1F5F9]">Settings</h1>
+
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <h2 className="text-base font-semibold">Appearance &amp; Editor</h2>
+
+        <div className="flex items-center justify-between text-xs">
+          <div>
+            <div className="font-medium">Color Theme</div>
+            <div className="text-slate-500 dark:text-[#718096]">Switch between Dark Navy and Light surfaces</div>
+          </div>
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-[#050B16]">
+            <button
+              type="button"
+              onClick={() => void updateSettings({ theme: 'dark' })}
+              className={`rounded px-3 py-1 font-medium ${settings.theme === 'dark' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-[#A8B6C8]'}`}
+            >
+              Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ theme: 'light' })}
+              className={`rounded px-3 py-1 font-medium ${settings.theme === 'light' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-[#A8B6C8]'}`}
+            >
+              Light
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs">
+          <label htmlFor="set-font-size" className="font-medium">Editor Font Size (px)</label>
+          <input
+            id="set-font-size"
+            type="number"
+            min={11}
+            max={22}
+            value={settings.fontSize}
+            onChange={(e) => void updateSettings({ fontSize: Number(e.target.value) || 14 })}
+            className="w-20 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E2D45] dark:bg-[#050B16]"
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-xs">
+          <label htmlFor="set-tab-size" className="font-medium">Tab Indentation Size</label>
+          <select
+            id="set-tab-size"
+            value={settings.tabSize}
+            onChange={(e) => void updateSettings({ tabSize: Number(e.target.value) })}
+            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E2D45] dark:bg-[#050B16]"
+          >
+            <option value={2}>2 spaces</option>
+            <option value={4}>4 spaces</option>
+          </select>
+        </div>
+
+        <label className="flex items-center justify-between text-xs">
+          <span className="font-medium">Line Numbers</span>
+          <input
+            type="checkbox"
+            checked={settings.lineNumbers}
+            onChange={(e) => void updateSettings({ lineNumbers: e.target.checked })}
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-xs">
+          <span className="font-medium">Word Wrap</span>
+          <input
+            type="checkbox"
+            checked={settings.wordWrap}
+            onChange={(e) => void updateSettings({ wordWrap: e.target.checked })}
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-xs">
+          <span className="font-medium">Auto-Run Web Preview (Debounced)</span>
+          <input
+            type="checkbox"
+            checked={settings.autoRun}
+            onChange={(e) => void updateSettings({ autoRun: e.target.checked })}
+          />
+        </label>
+
+        <label className="flex items-center justify-between text-xs">
+          <span className="font-medium">Auto-Save to Local IndexedDB</span>
+          <input
+            type="checkbox"
+            checked={settings.autoSave}
+            onChange={(e) => void updateSettings({ autoSave: e.target.checked })}
+          />
+        </label>
+      </section>
+    </div>
+  );
+};

@@ -1,0 +1,131 @@
+export type SupportedLanguage =
+  | 'html'
+  | 'css'
+  | 'scss'
+  | 'javascript'
+  | 'typescript'
+  | 'jsx'
+  | 'tsx'
+  | 'json'
+  | 'xml'
+  | 'markdown'
+  | 'python'
+  | 'c'
+  | 'cpp'
+  | 'java'
+  | 'php'
+  | 'sql'
+  | 'go'
+  | 'rust'
+  | 'bash'
+  | 'plaintext';
+
+export type RuntimeKind =
+  | 'browser-web'
+  | 'browser-js-worker'
+  | 'browser-pyodide'
+  | 'browser-markdown'
+  | 'json-validator'
+  | 'highlight-only';
+
+export type ProjectRuntimeMode = 'web' | 'python' | 'js-worker' | 'markdown' | 'unsupported';
+
+export interface ProjectFile {
+  id: string;
+  name: string;
+  path: string;
+  content: string;
+  language: SupportedLanguage;
+  updatedAt: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  templateId: string;
+  createdAt: number;
+  updatedAt: number;
+  files: ProjectFile[];
+  folders: string[];
+  openTabs: string[];
+  activeFilePath: string;
+  entryHtmlPath?: string;
+  runtimeMode: ProjectRuntimeMode;
+}
+
+export interface ProjectSnapshot {
+  id: string;
+  projectId: string;
+  label: string;
+  createdAt: number;
+  files: ProjectFile[];
+  folders: string[];
+}
+
+export interface ConsoleEntry {
+  id: string;
+  level: 'log' | 'info' | 'warn' | 'error' | 'system' | 'result';
+  args: string[];
+  timestamp: number;
+  source?: string;
+}
+
+export interface ProblemEntry {
+  id: string;
+  severity: 'error' | 'warning' | 'info';
+  filePath: string;
+  line: number;
+  column: number;
+  message: string;
+  rule?: string;
+}
+
+export interface NetworkEntry {
+  id: string;
+  method: string;
+  url: string;
+  status: number | 'error' | 'pending';
+  durationMs: number;
+  type: 'fetch' | 'xhr';
+  timestamp: number;
+  error?: string;
+}
+
+export interface RuntimeOutputEntry {
+  id: string;
+  stream: 'stdout' | 'stderr' | 'info' | 'error';
+  text: string;
+  timestamp: number;
+}
+
+export interface EditorSettings {
+  theme: 'dark' | 'light';
+  fontSize: number;
+  tabSize: number;
+  wordWrap: boolean;
+  lineNumbers: boolean;
+  autoRun: boolean;
+  autoRunDelayMs: number;
+  autoSave: boolean;
+  formatOnSave: boolean;
+}
+
+export type AppSection =
+  | 'home'
+  | 'playground'
+  | 'projects'
+  | 'templates'
+  | 'devtools'
+  | 'docs'
+  | 'settings'
+  | 'ai';
+
+export type BottomPanelTab = 'console' | 'problems' | 'output' | 'network';
+
+export interface ViewportPreset {
+  id: string;
+  label: string;
+  width: number | 'full';
+  height: number | 'full';
+}
