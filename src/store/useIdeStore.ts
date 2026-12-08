@@ -83,6 +83,8 @@ interface IdeState {
   renameFileOrFolder: (oldPath: string, newPath: string, isFolder: boolean) => void;
   duplicateFile: (filePath: string) => void;
   deleteFileOrFolder: (targetPath: string, isFolder: boolean) => void;
+  applyFilesBatch: (files: Array<{ path: string; content: string }>, description?: string) => Promise<void>;
+  upsertExternalProject: (project: Project, switchToSection?: AppSection) => Promise<void>;
 
   // Execution & Console
   setIsRunning: (running: boolean, status?: string) => void;
@@ -655,6 +657,90 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       activeProject: updated,
       projects: s.projects.map((p) => (p.id === updated.id ? updated : p)),
     }));
+  },
+
+  applyFilesBatch: async (incomingFiles, description) => {
+    const proj = get().activeProject;
+    if (!proj || incomingFiles.length === 0) return;
+    const now = Date.now();
+    const fileMap = new Map(proj.files.map((f) => [f.path, f]));
+    const folderSet = new Set(proj.folders);
+
+    for (const item of incomingFiles) {
+      const clean = item.path.replace(/^\/+/, '').trim();
+      if (!clean || clean.includes('..')) continue;
+      const parts = clean.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        folderSet.add(parts.slice(0, i).join('/'));
+      }
+      const prev = fileMap.get(clean);
+      fileMap.set(clean, {
+        id: prev?.id || `file_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        name: parts[parts.length - 1],
+        path: clean,
+        content: item.content,
+        language: detectLanguageFromPath(clean),
+        updatedAt: now,
+      });
+    }
+
+    const updatedFiles = Array.from(fileMap.values());
+    const entryHtml =
+      proj.entryHtmlPath ||
+      updatedFiles.find((f) => f.path.toLowerCase() === 'index.html')?.path ||
+      updatedFiles.find((f) => f.language === 'html')?.path;
+    const firstNew = incomingFiles[0]?.path.replace(/^\/+/, '').trim();
+    const activeFilePath =
+      firstNew && updatedFiles.some((f) => f.path === firstNew)
+        ? firstNew
+        : proj.activeFilePath || updatedFiles[0]?.path || '';
+    const openTabs = proj.openTabs.includes(activeFilePath)
+      ? proj.openTabs
+      : activeFilePath
+        ? [...proj.openTabs, activeFilePath]
+        : proj.openTabs;
+
+    const updated: Project = {
+      ...proj,
+      description: description || proj.description,
+      files: updatedFiles,
+      folders: Array.from(folderSet).sort(),
+      openTabs,
+      activeFilePath,
+      entryHtmlPath: entryHtml,
+      runtimeMode: inferRuntimeMode(updatedFiles, entryHtml),
+      updatedAt: now,
+    };
+    await dbSaveProject(updated);
+    set((s) => ({
+      activeProject: updated,
+      projects: s.projects.map((p) => (p.id === updated.id ? updated : p)),
+      previewNonce: s.previewNonce + 1,
+      saveState: 'saved',
+      lastSavedAt: now,
+    }));
+  },
+
+  upsertExternalProject: async (project, switchToSection = 'playground') => {
+    await dbSaveProject(project);
+    set((s) => {
+      const exists = s.projects.some((p) => p.id === project.id);
+      return {
+        projects: exists
+          ? s.projects.map((p) => (p.id === project.id ? project : p))
+          : [project, ...s.projects],
+        activeProject: project,
+        snapshots: [],
+        consoleEntries: [],
+        networkEntries: [],
+        outputEntries: [],
+        previewError: null,
+        previewNonce: s.previewNonce + 1,
+        activeSection: switchToSection,
+        saveState: 'saved',
+        lastSavedAt: project.updatedAt,
+      };
+    });
   },
 
   setIsRunning: (running, status) =>

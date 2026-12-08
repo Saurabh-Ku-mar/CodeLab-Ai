@@ -5,6 +5,8 @@ import {
   Download,
   Eye,
   FolderTree,
+  LayoutTemplate,
+  Package,
   Play,
   Redo2,
   Save,
@@ -25,6 +27,7 @@ import { AiAssistantPanel } from './AiAssistantPanel';
 import { BottomPanel } from './BottomPanel';
 import { CodeEditor } from './CodeEditor';
 import { FileSidebar } from './FileSidebar';
+import { PackageManagerModal } from './PackageManagerModal';
 import { PreviewPane } from './PreviewPane';
 
 type MobileTab = 'files' | 'code' | 'preview' | 'console' | 'ai';
@@ -45,6 +48,7 @@ export const PlaygroundWorkspace: React.FC = () => {
   const setBottomTab = useIdeStore((s) => s.setBottomTab);
   const clearOutput = useIdeStore((s) => s.clearOutput);
   const appendOutput = useIdeStore((s) => s.appendOutput);
+  const setActiveSection = useIdeStore((s) => s.setActiveSection);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const activeNonceRef = useRef<string>('');
@@ -52,6 +56,7 @@ export const PlaygroundWorkspace: React.FC = () => {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [showPkgModal, setShowPkgModal] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('code');
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
@@ -367,6 +372,26 @@ export const PlaygroundWorkspace: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setShowPkgModal(true)}
+            title="Manage npm packages & package.json"
+            className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+          >
+            <Package className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Packages</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('visual-builder')}
+            title="Switch to Visual Builder for this project"
+            className="hidden h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:flex dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+          >
+            <LayoutTemplate className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Visual</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowAiDrawer((v) => !v)}
             className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium md:flex ${
               showAiDrawer
@@ -456,6 +481,8 @@ export const PlaygroundWorkspace: React.FC = () => {
         {mobileTab === 'console' && <BottomPanel onEvalConsole={handleEvalConsole} />}
         {mobileTab === 'ai' && <AiAssistantPanel compact />}
       </div>
+
+      <PackageManagerModal open={showPkgModal} onClose={() => setShowPkgModal(false)} />
     </div>
   );
 };

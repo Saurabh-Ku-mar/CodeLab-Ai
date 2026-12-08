@@ -4,7 +4,7 @@ import type { Project, ProjectFile, ProjectRuntimeMode } from '../types/ide';
 export interface ProjectTemplate {
   id: string;
   name: string;
-  category: 'Web' | 'Application' | 'UI Page' | 'Python';
+  category: 'Web' | 'Application' | 'UI Page' | 'Python' | 'Full-Stack';
   description: string;
   runtimeMode: ProjectRuntimeMode;
   entryHtmlPath?: string;
@@ -1293,6 +1293,348 @@ Click **Run** to initialize the on-demand Pyodide WebAssembly worker and execute
 
 - Standard library modules (\`math\`, \`json\`, \`statistics\`, \`re\`, \`datetime\`, \`collections\`) work out of the box.
 - Click **Stop** at any time to terminate long-running computations.`,
+      },
+    ],
+  },
+  {
+    id: 'tailwind-saas',
+    name: 'Tailwind CSS SaaS',
+    category: 'Web',
+    description: 'Modern Tailwind CSS product site with responsive grid, package.json, and live interactive state.',
+    runtimeMode: 'web',
+    entryHtmlPath: 'index.html',
+    activeFilePath: 'index.html',
+    files: [
+      {
+        path: 'index.html',
+        content: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Veloce Cloud — Developer Edge Platform</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <header class="mx-auto flex max-w-6xl items-center justify-between border-b border-slate-800 px-6 py-4">
+    <span class="text-lg font-bold tracking-tight text-cyan-400">Veloce</span>
+    <nav class="flex gap-6 text-sm text-slate-400">
+      <a href="#features" class="hover:text-white">Features</a>
+      <a href="#regions" class="hover:text-white">Regions</a>
+    </nav>
+    <a href="#regions" class="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400">Deploy</a>
+  </header>
+  <main class="mx-auto max-w-6xl px-6 py-16">
+    <section class="max-w-2xl">
+      <p class="text-xs font-semibold uppercase tracking-widest text-cyan-400">Global Edge Runtime</p>
+      <h1 class="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">Ship static &amp; full-stack apps in seconds.</h1>
+      <p class="mt-4 text-base text-slate-400">Built with Tailwind utility classes and zero-config preview rendering inside CodeLab AI.</p>
+    </section>
+    <section id="features" class="mt-14 grid gap-6 sm:grid-cols-3">
+      <article class="rounded-xl border border-slate-800 bg-slate-900/70 p-6">
+        <h2 class="text-base font-semibold">Instant Previews</h2>
+        <p class="mt-2 text-sm text-slate-400">Every edit compiles and renders inside an origin-isolated sandbox.</p>
+      </article>
+      <article class="rounded-xl border border-slate-800 bg-slate-900/70 p-6">
+        <h2 class="text-base font-semibold">Automated Audits</h2>
+        <p class="mt-2 text-sm text-slate-400">Inspect accessibility, SEO tags, and security headers before release.</p>
+      </article>
+      <article class="rounded-xl border border-slate-800 bg-slate-900/70 p-6">
+        <h2 class="text-base font-semibold">Clean Exports</h2>
+        <p class="mt-2 text-sm text-slate-400">Download standard ZIP bundles or push straight to GitHub &amp; Vercel.</p>
+      </article>
+    </section>
+  </main>
+</body>
+</html>`,
+      },
+      {
+        path: 'package.json',
+        content: JSON.stringify(
+          {
+            name: 'tailwind-saas-starter',
+            version: '1.0.0',
+            private: true,
+            scripts: { dev: 'vite', build: 'vite build' },
+            dependencies: {},
+          },
+          null,
+          2
+        ),
+      },
+    ],
+  },
+  {
+    id: 'nextjs-starter',
+    name: 'Next.js App Router Starter',
+    category: 'Full-Stack',
+    description: 'Next.js App Router project structure with browser-runnable preview entry and package.json.',
+    runtimeMode: 'web',
+    entryHtmlPath: 'index.html',
+    activeFilePath: 'app/page.tsx',
+    files: [
+      {
+        path: 'package.json',
+        content: JSON.stringify(
+          {
+            name: 'nextjs-app-starter',
+            version: '0.1.0',
+            private: true,
+            scripts: {
+              dev: 'next dev',
+              build: 'next build',
+              start: 'next start',
+            },
+            dependencies: {
+              next: '^15.1.0',
+              react: '^19.0.0',
+              'react-dom': '^19.0.0',
+            },
+          },
+          null,
+          2
+        ),
+      },
+      {
+        path: 'index.html',
+        content: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Next.js App Preview</title>
+  <link rel="stylesheet" href="./app/globals.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./preview.tsx"></script>
+</body>
+</html>`,
+      },
+      {
+        path: 'preview.tsx',
+        content: `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import HomePage from './app/page.tsx';
+
+const root = document.getElementById('root');
+if (root) createRoot(root).render(<HomePage />);`,
+      },
+      {
+        path: 'app/layout.tsx',
+        content: `import React from 'react';
+import './globals.css';
+
+export const metadata = {
+  title: 'Next.js Starter',
+  description: 'Generated with CodeLab AI',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}`,
+      },
+      {
+        path: 'app/page.tsx',
+        content: `import React, { useState } from 'react';
+
+export default function HomePage() {
+  const [count, setCount] = useState(0);
+  return (
+    <main className="next-shell">
+      <div className="next-card">
+        <span className="tag">app/page.tsx</span>
+        <h1>Next.js App Router Starter</h1>
+        <p>Edit React components inside <code>app/</code>, inspect live browser preview, or export to Vercel.</p>
+        <button type="button" onClick={() => setCount((c) => c + 1)}>
+          Interactive State: {count}
+        </button>
+      </div>
+    </main>
+  );
+}`,
+      },
+      {
+        path: 'app/globals.css',
+        content: `* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #050b16; color: #f1f5f9; font-family: system-ui, sans-serif; padding: 24px; }
+.next-shell { width: 100%; max-width: 560px; }
+.next-card { background: #091426; border: 1px solid #1e2d45; border-radius: 14px; padding: 28px; }
+.tag { display: inline-block; font-family: monospace; font-size: 12px; color: #22d3ee; margin-bottom: 10px; }
+h1 { margin: 0 0 10px; font-size: 1.6rem; }
+p { margin: 0 0 20px; color: #94a3b8; line-height: 1.6; }
+button { padding: 10px 18px; border-radius: 8px; border: none; background: #22d3ee; color: #050b16; font-weight: 600; cursor: pointer; }`,
+      },
+    ],
+  },
+  {
+    id: 'supabase-fullstack',
+    name: 'Supabase Full-Stack App',
+    category: 'Full-Stack',
+    description: 'React + Supabase client starter with SQL migration schema and live browser UI.',
+    runtimeMode: 'web',
+    entryHtmlPath: 'index.html',
+    activeFilePath: 'src/App.tsx',
+    files: [
+      {
+        path: 'package.json',
+        content: JSON.stringify(
+          {
+            name: 'supabase-fullstack-starter',
+            version: '1.0.0',
+            private: true,
+            dependencies: {
+              '@supabase/supabase-js': '^2.49.0',
+              react: '^19.0.0',
+              'react-dom': '^19.0.0',
+            },
+          },
+          null,
+          2
+        ),
+      },
+      {
+        path: 'index.html',
+        content: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Supabase Notes Starter</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./src/main.tsx"></script>
+</body>
+</html>`,
+      },
+      {
+        path: 'src/main.tsx',
+        content: `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App.tsx';
+
+const root = document.getElementById('root');
+if (root) createRoot(root).render(<App />);`,
+      },
+      {
+        path: 'src/App.tsx',
+        content: `import React, { useState } from 'react';
+import { createClient } from '@supabase/supabase-js';
+
+export function App() {
+  const [url, setUrl] = useState('');
+  const [anonKey, setAnonKey] = useState('');
+  const [status, setStatus] = useState('Enter your Supabase URL and publishable key to test auth.');
+
+  const testConnection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!url || !anonKey) return;
+    if (anonKey.startsWith('sb_secret_')) {
+      setStatus('Blocked: never place a secret/service_role key in frontend code.');
+      return;
+    }
+    try {
+      const client = createClient(url, anonKey);
+      const { error } = await client.auth.getSession();
+      setStatus(error ? \`Error: \${error.message}\` : 'Connected to Supabase Auth endpoint successfully.');
+    } catch (err) {
+      setStatus(String(err));
+    }
+  };
+
+  return (
+    <main className="card">
+      <h1>Supabase Starter</h1>
+      <p className="sub">Configured with @supabase/supabase-js via importmap.</p>
+      <form onSubmit={testConnection} className="stack">
+        <input placeholder="https://your-project.supabase.co" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <input placeholder="Publishable / anon key" value={anonKey} onChange={(e) => setAnonKey(e.target.value)} />
+        <button type="submit">Test Connection</button>
+      </form>
+      <p className="status">{status}</p>
+    </main>
+  );
+}`,
+      },
+      {
+        path: 'schema.sql',
+        content: `create table if not exists public.notes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null,
+  body text default '',
+  created_at timestamptz not null default now()
+);
+
+alter table public.notes enable row level security;
+
+create policy "notes_owner_all" on public.notes
+  for all using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);`,
+      },
+      {
+        path: 'styles.css',
+        content: `* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #050b16; color: #f1f5f9; font-family: system-ui, sans-serif; padding: 20px; }
+.card { width: 100%; max-width: 460px; background: #091426; border: 1px solid #1e2d45; border-radius: 14px; padding: 24px; }
+h1 { margin: 0 0 6px; font-size: 1.4rem; }
+.sub { margin: 0 0 18px; color: #94a3b8; font-size: 0.9rem; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+input { padding: 10px 12px; border-radius: 8px; border: 1px solid #1e324f; background: #0f1b2e; color: #f1f5f9; }
+button { padding: 10px; border-radius: 8px; border: none; background: #22d3ee; color: #050b16; font-weight: 600; cursor: pointer; }
+.status { margin: 14px 0 0; font-size: 0.85rem; color: #34d399; }`,
+      },
+    ],
+  },
+  {
+    id: 'node-esm-api',
+    name: 'Node.js Express API Starter',
+    category: 'Full-Stack',
+    description: 'Node.js + Express backend starter with health endpoint, Zod validation, and client tester.',
+    runtimeMode: 'js-worker',
+    activeFilePath: 'server.mjs',
+    files: [
+      {
+        path: 'package.json',
+        content: JSON.stringify(
+          {
+            name: 'node-express-api',
+            version: '1.0.0',
+            type: 'module',
+            scripts: { start: 'node server.mjs' },
+            dependencies: {
+              express: '^4.21.2',
+              zod: '^3.24.0',
+            },
+          },
+          null,
+          2
+        ),
+      },
+      {
+        path: 'server.mjs',
+        content: `// Pure JS validation helper runnable in CodeLab JS Worker; deploy server.mjs on Node.js
+export function validateTodoInput(payload) {
+  if (!payload || typeof payload.title !== 'string' || payload.title.trim().length < 2) {
+    return { ok: false, error: 'Title must be at least 2 characters.' };
+  }
+  return { ok: true, value: { title: payload.title.trim(), done: Boolean(payload.done) } };
+}
+
+console.log('Sample validation check:', validateTodoInput({ title: 'Deploy CodeLab API', done: false }));
+console.log('Invalid payload check:', validateTodoInput({ title: '' }));`,
+      },
+      {
+        path: 'README.md',
+        content: `# Node.js Express API Starter
+
+Run \`server.mjs\` helper functions directly in the browser JS worker, or export this project as ZIP and run \`npm install && npm start\` in Node.js 20+.`,
       },
     ],
   },

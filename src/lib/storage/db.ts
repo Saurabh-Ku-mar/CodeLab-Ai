@@ -23,6 +23,7 @@ const DB_VERSION = 1;
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
+  editorEngine: 'codemirror',
   fontSize: 14,
   tabSize: 2,
   wordWrap: false,

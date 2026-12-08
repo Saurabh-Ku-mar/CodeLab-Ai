@@ -1,15 +1,24 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   BookOpen,
+  Cloud,
   CloudOff,
+  CloudUpload,
   Copy,
+  Database,
   Download,
   FileCode2,
+  FolderGit2,
   FolderPlus,
+  Globe,
+  LayoutTemplate,
   Play,
   Plus,
+  Rocket,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -17,8 +26,16 @@ import {
   Wrench,
 } from 'lucide-react';
 import { ALL_LANGUAGES } from '../lib/languages';
+import {
+  deleteCloudProject,
+  listCloudProjects,
+  pullProjectFromCloud,
+  pushProjectToCloud,
+  type CloudProjectSummary,
+} from '../lib/supabase/cloudSync';
 import { PROJECT_TEMPLATES } from '../lib/templates';
 import { exportProjectToZip, importProjectFromZip, triggerBlobDownload } from '../lib/zip';
+import { useAuthStore } from '../store/useAuthStore';
 import { useIdeStore } from '../store/useIdeStore';
 
 export const HomeView: React.FC = () => {
@@ -27,19 +44,61 @@ export const HomeView: React.FC = () => {
   const openProject = useIdeStore((s) => s.openProject);
   const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
 
+  const studios = [
+    {
+      section: 'visual-builder' as const,
+      icon: LayoutTemplate,
+      title: 'Create Studio',
+      desc: 'Visual drag-and-drop builder, responsive canvas, design tokens, and reusable UI blocks synced directly to code.',
+    },
+    {
+      section: 'playground' as const,
+      icon: FileCode2,
+      title: 'Developer Studio',
+      desc: 'CodeMirror 6 (default) + optional Monaco editor, npm Package Manager, Pyodide Python, and sandboxed live preview.',
+    },
+    {
+      section: 'database' as const,
+      icon: Database,
+      title: 'Backend & API Studio',
+      desc: 'Supabase PostgREST tables, SQL migrations & RLS checks, Storage browser, Realtime, and REST API Playground.',
+    },
+    {
+      section: 'security' as const,
+      icon: ShieldCheck,
+      title: 'Quality & Security',
+      desc: 'Source secret scanner, OSV CVE lookups, SEO metadata & sitemap generator, WCAG checks, and live URL header audit.',
+    },
+    {
+      section: 'deployments' as const,
+      icon: Rocket,
+      title: 'Manage & Deploy',
+      desc: 'GitHub OAuth repo import/push, Vercel preview & production deployments, Dockerfiles, and ZIP bundles.',
+    },
+    {
+      section: 'ai-builder' as const,
+      icon: Sparkles,
+      title: 'AI Studio',
+      desc: 'Generate multi-file websites, review inline diffs, and run AI-assisted security, SEO, and code refactoring.',
+    },
+  ];
+
   return (
-    <div className="mx-auto max-w-6xl space-y-12 px-4 py-8 md:px-6 md:py-12">
+    <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 md:px-6 md:py-10">
       {/* Hero */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 md:p-10 dark:border-[#1E2D45] dark:bg-[#091426]">
-        <div className="max-w-2xl">
+        <div className="max-w-3xl">
           <p className="text-xs font-semibold tracking-wide text-cyan-600 dark:text-cyan-400">
-            Browser-Native Multi-File Web IDE
+            CodeLab AI · Build. Design. Code. Secure. Manage. Deploy.
           </p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 md:text-4xl dark:text-[#F1F5F9]" style={{ textWrap: 'balance' }}>
-            Build, execute, and debug web &amp; Python projects directly in your browser.
+          <h1
+            className="mt-2 text-3xl font-bold tracking-tight text-slate-900 md:text-4xl dark:text-[#F1F5F9]"
+            style={{ textWrap: 'balance' }}
+          >
+            Complete browser-native website creation, coding, security, and deployment platform.
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-slate-600 md:text-base dark:text-[#A8B6C8]">
-            CodeLab AI combines a CodeMirror 6 multi-file editor, origin-isolated sandboxed preview, on-demand Pyodide Python execution, 17 developer utilities, local IndexedDB persistence, and optional server-side AI assistance.
+            Create websites visually or directly in code, connect Supabase databases and REST APIs, audit SEO and security, and deploy to GitHub and Vercel from one unified workspace. Founded by Saurabh Kumar.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
@@ -48,49 +107,90 @@ export const HomeView: React.FC = () => {
               className="flex items-center gap-2 rounded-lg bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500"
             >
               <Play className="h-4 w-4" />
-              <span>Open Playground</span>
+              <span>Open Code Editor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('visual-builder')}
+              className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-700 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
+            >
+              <LayoutTemplate className="h-4 w-4" />
+              <span>Visual Website Builder</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveSection('templates')}
               className="flex items-center gap-2 rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
             >
-              <span>Browse 11 Templates</span>
+              <span>Browse {PROJECT_TEMPLATES.length} Templates</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* Capabilities Grid */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-          <FileCode2 className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
-          <h2 className="mt-3 text-sm font-semibold">20 Language Modes</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
-            Syntax highlighting for HTML, CSS, SCSS, JS, TS, JSX, TSX, Python, C/C++, Java, Rust, Go, SQL, and more.
-          </p>
+      {/* Six Integrated Studios */}
+      <section>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Integrated Workspaces</h2>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveSection('seo')}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <Globe className="h-3 w-3 text-cyan-500" /> SEO Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('performance')}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <Activity className="h-3 w-3 text-cyan-500" /> Performance
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('api-playground')}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <Send className="h-3 w-3 text-cyan-500" /> API Tester
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('integrations')}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <FolderGit2 className="h-3 w-3 text-cyan-500" /> GitHub
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('devtools')}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <Wrench className="h-3 w-3 text-cyan-500" /> 17 Dev Tools
+            </button>
+          </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-          <ShieldCheck className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
-          <h2 className="mt-3 text-sm font-semibold">Sandboxed Execution</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
-            Web apps run in opaque-origin iframes with console/network inspection; Python executes inside an isolated Pyodide Web Worker.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-          <Wrench className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
-          <h2 className="mt-3 text-sm font-semibold">17 Developer Tools</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
-            HTML/CSS validators, JSON formatter, minifier, regex tester, diff viewer, color contrast checker, and project search.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-          <Sparkles className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
-          <h2 className="mt-3 text-sm font-semibold">Optional AI Assistant</h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
-            Generate, explain, debug, refactor, and test code with diff review before applying changes.
-          </p>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {studios.map((st) => {
+            const Icon = st.icon;
+            return (
+              <button
+                key={st.section}
+                type="button"
+                onClick={() => setActiveSection(st.section)}
+                className="rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-cyan-500/60 dark:border-[#1E2D45] dark:bg-[#091426]"
+              >
+                <Icon className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+                <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  {st.title}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+                  {st.desc}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -164,14 +264,19 @@ export const ProjectsView: React.FC = () => {
   const createImportedProject = useIdeStore((s) => s.createImportedProject);
   const duplicateProject = useIdeStore((s) => s.duplicateProject);
   const deleteProjectById = useIdeStore((s) => s.deleteProjectById);
+  const upsertExternalProject = useIdeStore((s) => s.upsertExternalProject);
+
+  const authUser = useAuthStore((s) => s.user);
+  const authConfig = useAuthStore((s) => s.config);
+  const recordAudit = useAuthStore((s) => s.recordAudit);
 
   const [query, setQuery] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
+  const [cloudStatus, setCloudStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const supabaseConfigured = Boolean(
-    import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
-  );
+  const supabaseConfigured = authConfig.source !== 'none';
 
   const filtered = projects.filter(
     (p) =>
@@ -298,6 +403,25 @@ export const ProjectsView: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={async () => {
+                    try {
+                      setCloudStatus(null);
+                      await pushProjectToCloud(proj);
+                      recordAudit('cloud.push', 'project', proj.name);
+                      setCloudStatus(`Synced "${proj.name}" to Supabase cloud.`);
+                      const list = await listCloudProjects();
+                      setCloudProjects(list);
+                    } catch (err: unknown) {
+                      setCloudStatus(err instanceof Error ? err.message : 'Cloud sync requires signing in to Supabase.');
+                    }
+                  }}
+                  title="Sync Project to Supabase Cloud"
+                  className="rounded p-1.5 text-cyan-600 hover:bg-cyan-500/10 dark:text-cyan-400"
+                >
+                  <CloudUpload className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => void deleteProjectById(proj.id)}
                   title="Delete Project"
                   className="rounded p-1.5 text-rose-500 hover:bg-rose-500/10"
@@ -311,18 +435,86 @@ export const ProjectsView: React.FC = () => {
       </div>
 
       {/* Optional Cloud Sync Status */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
-        <div className="flex items-start gap-3">
-          <CloudOff className="mt-0.5 h-5 w-5 text-slate-400" />
-          <div>
-            <h2 className="text-sm font-semibold">Optional Cloud Sync</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
-              {supabaseConfigured
-                ? 'Supabase environment detected. Cloud sync endpoints are enabled.'
-                : 'Cloud sync is optional and currently unconfigured (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are not set). Your projects are safely persisted locally in browser IndexedDB and can be exported as ZIP archives at any time.'}
-            </p>
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 dark:border-[#1E2D45] dark:bg-[#091426]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            {supabaseConfigured ? (
+              <Cloud className="mt-0.5 h-5 w-5 text-cyan-500" />
+            ) : (
+              <CloudOff className="mt-0.5 h-5 w-5 text-slate-400" />
+            )}
+            <div>
+              <h2 className="text-sm font-semibold">Optional Supabase Cloud Sync</h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
+                {supabaseConfigured && authUser
+                  ? `Signed in as ${authUser.email}. Push local projects or pull cloud snapshots below.`
+                  : supabaseConfigured
+                    ? 'Supabase project connected. Sign in from the top-right Account button to sync projects across devices.'
+                    : 'Cloud sync is optional and works with your own Supabase project URL + publishable key. Local IndexedDB persistence and ZIP export work offline with zero configuration.'}
+              </p>
+            </div>
           </div>
+          {supabaseConfigured && authUser && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  setCloudStatus(null);
+                  const list = await listCloudProjects();
+                  setCloudProjects(list);
+                } catch (err: unknown) {
+                  setCloudStatus(err instanceof Error ? err.message : 'Unable to fetch cloud projects.');
+                }
+              }}
+              className="rounded-lg border border-cyan-500/40 px-3 py-1.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-300"
+            >
+              Load Cloud Projects
+            </button>
+          )}
         </div>
+
+        {cloudStatus && (
+          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-800 dark:text-cyan-200">
+            {cloudStatus}
+          </div>
+        )}
+
+        {cloudProjects.length > 0 && (
+          <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 text-xs dark:divide-[#1E2D45] dark:border-[#1E2D45]">
+            {cloudProjects.map((cp) => (
+              <div key={cp.id} className="flex items-center justify-between px-3 py-2">
+                <div>
+                  <span className="font-semibold">{cp.name}</span>
+                  <span className="ml-2 text-slate-500">
+                    Updated {new Date(cp.updated_at).toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const pulled = await pullProjectFromCloud(cp.id);
+                      await upsertExternalProject(pulled, 'playground');
+                    }}
+                    className="rounded bg-cyan-600 px-2.5 py-1 font-semibold text-white"
+                  >
+                    Pull to IDE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteCloudProject(cp.id);
+                      setCloudProjects((prev) => prev.filter((p) => p.id !== cp.id));
+                    }}
+                    className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -330,9 +522,9 @@ export const ProjectsView: React.FC = () => {
 
 export const TemplatesView: React.FC = () => {
   const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
-  const [category, setCategory] = useState<'All' | 'Web' | 'Application' | 'UI Page' | 'Python'>('All');
+  const [category, setCategory] = useState<'All' | 'Web' | 'Application' | 'UI Page' | 'Python' | 'Full-Stack'>('All');
 
-  const categories = ['All', 'Web', 'Application', 'UI Page', 'Python'] as const;
+  const categories = ['All', 'Web', 'Application', 'UI Page', 'Python', 'Full-Stack'] as const;
   const filtered =
     category === 'All'
       ? PROJECT_TEMPLATES
@@ -518,6 +710,29 @@ export const SettingsView: React.FC = () => {
               className={`rounded px-3 py-1 font-medium ${settings.theme === 'light' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-[#A8B6C8]'}`}
             >
               Light
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs">
+          <div>
+            <div className="font-medium">Default Code Editor Engine</div>
+            <div className="text-slate-500 dark:text-[#718096]">CodeMirror 6 is lightweight default; Monaco is lazy-loaded when selected</div>
+          </div>
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-[#050B16]">
+            <button
+              type="button"
+              onClick={() => void updateSettings({ editorEngine: 'codemirror' })}
+              className={`rounded px-3 py-1 font-medium ${settings.editorEngine === 'codemirror' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-[#A8B6C8]'}`}
+            >
+              CodeMirror 6
+            </button>
+            <button
+              type="button"
+              onClick={() => void updateSettings({ editorEngine: 'monaco' })}
+              className={`rounded px-3 py-1 font-medium ${settings.editorEngine === 'monaco' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-[#A8B6C8]'}`}
+            >
+              Monaco
             </button>
           </div>
         </div>

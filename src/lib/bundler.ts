@@ -231,6 +231,30 @@ export function bundleWebProject(
     'react/jsx-runtime': `${originUrl}/vendor/react-jsx-runtime.mjs`,
   };
 
+  // Resolve dependencies declared in package.json via esm.sh (excluding React core already served locally)
+  const pkgFile = project.files.find((f) => f.path === 'package.json');
+  if (pkgFile) {
+    try {
+      const parsedPkg = JSON.parse(pkgFile.content) as { dependencies?: Record<string, string> };
+      if (parsedPkg.dependencies && typeof parsedPkg.dependencies === 'object') {
+        for (const [pkgName, rawVer] of Object.entries(parsedPkg.dependencies)) {
+          if (
+            pkgName === 'react' ||
+            pkgName === 'react-dom' ||
+            !/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(pkgName)
+          ) {
+            continue;
+          }
+          const cleanVer = String(rawVer || 'latest').replace(/[^a-zA-Z0-9._^-]/g, '') || 'latest';
+          importMap[pkgName] = `https://esm.sh/${pkgName}@${cleanVer}?external=react,react-dom`;
+          importMap[`${pkgName}/`] = `https://esm.sh/${pkgName}@${cleanVer}/?external=react,react-dom`;
+        }
+      }
+    } catch {
+      // Ignore invalid package.json here; diagnostics panel reports JSON syntax error
+    }
+  }
+
   const scriptFiles = project.files.filter(
     (f) =>
       f.language === 'javascript' ||

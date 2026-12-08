@@ -5,6 +5,8 @@ import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
+import { redactSensitiveText, validateSafePublicUrl } from './src/lib/serverSecurity.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -12,11 +14,11 @@ const ROOT_DIR = process.cwd();
 
 // --- Rate Limiting (Sliding Window in memory) ---
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 45;
+const RATE_MAX_REQUESTS = 60;
 const rateBuckets = new Map<string, number[]>();
 
 function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
-  const ip = (req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.ip || 'unknown');
+  const ip = req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.ip || 'unknown';
   const now = Date.now();
   const timestamps = (rateBuckets.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
   if (timestamps.length >= RATE_MAX_REQUESTS) {
@@ -40,6 +42,7 @@ function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
 // --- Provider-Independent AI Assistant Architecture ---
 type AIAction =
   | 'generate'
+  | 'generate-website'
   | 'explain'
   | 'bugs'
   | 'fix'
@@ -49,10 +52,14 @@ type AIAction =
   | 'explain-error'
   | 'tests'
   | 'docs'
+  | 'seo'
+  | 'accessibility'
+  | 'security'
   | 'chat';
 
-const ALLOWED_ACTIONS = new Set<AIAction>([
+const ALLOWED_ACTIONS = [
   'generate',
+  'generate-website',
   'explain',
   'bugs',
   'fix',
@@ -62,8 +69,17 @@ const ALLOWED_ACTIONS = new Set<AIAction>([
   'explain-error',
   'tests',
   'docs',
+  'seo',
+  'accessibility',
+  'security',
   'chat',
-]);
+] as const;
+
+interface ProjectContextFile {
+  path: string;
+  language?: string;
+  content: string;
+}
 
 interface AIAssistInput {
   action: AIAction;
@@ -72,12 +88,14 @@ interface AIAssistInput {
   language?: string;
   fileName?: string;
   errorMessage?: string;
+  projectFiles?: ProjectContextFile[];
 }
 
 interface AIAssistOutput {
   summary: string;
   explanation: string;
   suggestedCode?: string;
+  generatedFiles?: Array<{ path: string; content: string }>;
   notes?: string[];
   model: string;
   provider: string;
@@ -96,6 +114,51 @@ function getConfiguredGeminiKey(): string | undefined {
   return key;
 }
 
+function getConfiguredOpenAIKey(): string | undefined {
+  const key = process.env.OPENAI_API_KEY?.trim();
+  if (!key || key.startsWith('MY_')) return undefined;
+  return key;
+}
+
+function isSafeRelativePath(p: string): boolean {
+  if (!p || p.length > 240) return false;
+  if (p.startsWith('/') || p.startsWith('\\') || p.includes('\0')) return false;
+  const segments = p.split('/');
+  return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..' && !seg.includes('\\'));
+}
+
+function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; userPrompt: string } {
+  const isFullSite = input.action === 'generate-website';
+  const systemInstruction = [
+    'You are CodeLab AI, a senior software engineering and security architect embedded inside a multi-language Web IDE.',
+    'Be accurate, concise, security-conscious, and practical. Never invent APIs or pretend code ran when it did not.',
+    isFullSite
+      ? 'Generate a complete, responsive, accessible multi-file web project inside `generatedFiles` (typically index.html, styles.css, app.js or React files). Every generated path must be a safe relative path.'
+      : 'When modifying or generating code for the active file, return clean, complete, production-ready code inside `suggestedCode` without markdown code fences inside the JSON string.',
+    'For read-only questions (`explain`, `bugs`, `explain-error`, `seo`, `accessibility`, `security`, `chat`), leave `suggestedCode` empty unless a concrete fix is helpful.',
+  ].join(' ');
+
+  const projectContext =
+    input.projectFiles && input.projectFiles.length > 0
+      ? `Project Files Context:\n${input.projectFiles
+          .slice(0, 12)
+          .map((f) => `--- ${f.path} (${f.language || 'text'}) ---\n${f.content.slice(0, 3500)}`)
+          .join('\n\n')}`
+      : '';
+
+  const userParts = [
+    `Action: ${input.action}`,
+    input.language ? `Language: ${input.language}` : '',
+    input.fileName ? `Active File: ${input.fileName}` : '',
+    `User Request: ${input.prompt}`,
+    input.errorMessage ? `Compiler/Runtime Error:\n${input.errorMessage}` : '',
+    input.code ? `Current File Content:\n${input.code}` : '',
+    projectContext,
+  ].filter(Boolean);
+
+  return { systemInstruction, userPrompt: userParts.join('\n\n') };
+}
+
 class GeminiAIProvider implements AIProvider {
   readonly id = 'gemini';
   readonly model = 'gemini-4-hydrogen';
@@ -106,9 +169,7 @@ class GeminiAIProvider implements AIProvider {
 
   async assist(input: AIAssistInput): Promise<AIAssistOutput> {
     const apiKey = getConfiguredGeminiKey();
-    if (!apiKey) {
-      throw new Error('AI_NOT_CONFIGURED');
-    }
+    if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -119,48 +180,34 @@ class GeminiAIProvider implements AIProvider {
       },
     });
 
-    const systemInstruction = [
-      'You are CodeLab AI, a senior software engineering assistant embedded inside a multi-language Web IDE.',
-      'Be accurate, concise, security-conscious, and practical.',
-      'Never invent APIs or pretend code ran when it did not.',
-      'When modifying or generating code, return clean, complete, production-ready code for the target file inside `suggestedCode` without markdown code fences inside the JSON string.',
-      'For read-only questions (`explain`, `bugs`, `explain-error`, `chat`), leave `suggestedCode` empty unless a concrete code fix is helpful.',
-    ].join(' ');
-
-    const userParts: string[] = [
-      `Action: ${input.action}`,
-      input.language ? `Language: ${input.language}` : '',
-      input.fileName ? `File: ${input.fileName}` : '',
-      `User Request: ${input.prompt}`,
-      input.errorMessage ? `Compiler/Runtime Error:\n${input.errorMessage}` : '',
-      input.code ? `Current File Content:\n${input.code}` : '',
-    ].filter(Boolean);
+    const { systemInstruction, userPrompt } = buildAiPromptParts(input);
 
     const response = await ai.models.generateContent({
       model: this.model,
-      contents: userParts.join('\n\n'),
+      contents: userPrompt,
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            summary: {
-              type: Type.STRING,
-              description: 'A brief 1-sentence summary of the answer or proposed change.',
-            },
-            explanation: {
-              type: Type.STRING,
-              description: 'Clear technical explanation, findings, or guidance in plain markdown.',
-            },
-            suggestedCode: {
-              type: Type.STRING,
-              description: 'Optional complete updated or generated file content without markdown fences. Empty string if no code replacement is proposed.',
+            summary: { type: Type.STRING },
+            explanation: { type: Type.STRING },
+            suggestedCode: { type: Type.STRING },
+            generatedFiles: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  path: { type: Type.STRING },
+                  content: { type: Type.STRING },
+                },
+                required: ['path', 'content'],
+              },
             },
             notes: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: 'Optional short bullet points of edge cases, warnings, or verification steps.',
             },
           },
           required: ['summary', 'explanation'],
@@ -169,14 +216,13 @@ class GeminiAIProvider implements AIProvider {
     });
 
     const raw = (response.text ?? '').trim();
-    if (!raw) {
-      throw new Error('Empty response received from AI provider.');
-    }
+    if (!raw) throw new Error('Empty response received from AI provider.');
 
     let parsed: {
       summary?: string;
       explanation?: string;
       suggestedCode?: string;
+      generatedFiles?: Array<{ path: string; content: string }>;
       notes?: string[];
     };
     try {
@@ -190,10 +236,20 @@ class GeminiAIProvider implements AIProvider {
       };
     }
 
+    const safeFiles = Array.isArray(parsed.generatedFiles)
+      ? parsed.generatedFiles
+          .filter((f) => f && isSafeRelativePath(f.path) && typeof f.content === 'string')
+          .slice(0, 20)
+      : undefined;
+
     return {
       summary: parsed.summary || 'Analysis complete',
       explanation: parsed.explanation || '',
-      suggestedCode: parsed.suggestedCode && parsed.suggestedCode.trim().length > 0 ? parsed.suggestedCode : undefined,
+      suggestedCode:
+        parsed.suggestedCode && parsed.suggestedCode.trim().length > 0
+          ? parsed.suggestedCode
+          : undefined,
+      generatedFiles: safeFiles && safeFiles.length > 0 ? safeFiles : undefined,
       notes: Array.isArray(parsed.notes) ? parsed.notes.slice(0, 6) : undefined,
       model: this.model,
       provider: this.id,
@@ -201,7 +257,88 @@ class GeminiAIProvider implements AIProvider {
   }
 }
 
-const aiProvider: AIProvider = new GeminiAIProvider();
+class OpenAICompatibleProvider implements AIProvider {
+  readonly id = 'openai';
+  readonly model = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+
+  isConfigured(): boolean {
+    return Boolean(getConfiguredOpenAIKey());
+  }
+
+  async assist(input: AIAssistInput): Promise<AIAssistOutput> {
+    const apiKey = getConfiguredOpenAIKey();
+    if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
+
+    const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const { systemInstruction, userPrompt } = buildAiPromptParts(input);
+
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: this.model,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: `${systemInstruction} Always respond with a JSON object containing keys: summary, explanation, optional suggestedCode, optional generatedFiles ([{path, content}]), optional notes ([string]).`,
+          },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`OpenAI-compatible provider error (${res.status}): ${redactSensitiveText(txt.slice(0, 200))}`);
+    }
+
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = data.choices?.[0]?.message?.content?.trim() || '';
+    if (!raw) throw new Error('Empty response from OpenAI-compatible provider.');
+
+    const parsed = JSON.parse(raw) as {
+      summary?: string;
+      explanation?: string;
+      suggestedCode?: string;
+      generatedFiles?: Array<{ path: string; content: string }>;
+      notes?: string[];
+    };
+
+    const safeFiles = Array.isArray(parsed.generatedFiles)
+      ? parsed.generatedFiles
+          .filter((f) => f && isSafeRelativePath(f.path) && typeof f.content === 'string')
+          .slice(0, 20)
+      : undefined;
+
+    return {
+      summary: parsed.summary || 'Analysis complete',
+      explanation: parsed.explanation || '',
+      suggestedCode: parsed.suggestedCode?.trim() ? parsed.suggestedCode : undefined,
+      generatedFiles: safeFiles && safeFiles.length > 0 ? safeFiles : undefined,
+      notes: Array.isArray(parsed.notes) ? parsed.notes.slice(0, 6) : undefined,
+      model: this.model,
+      provider: this.id,
+    };
+  }
+}
+
+const geminiProvider = new GeminiAIProvider();
+const openaiProvider = new OpenAICompatibleProvider();
+
+function selectAiProvider(requested?: string): AIProvider {
+  if (requested === 'openai' && openaiProvider.isConfigured()) return openaiProvider;
+  if (requested === 'gemini' && geminiProvider.isConfigured()) return geminiProvider;
+  if (geminiProvider.isConfigured()) return geminiProvider;
+  if (openaiProvider.isConfigured()) return openaiProvider;
+  return geminiProvider;
+}
 
 // --- Shareable Project Snapshot Store (Safe bounded store) ---
 interface SharedFile {
@@ -224,11 +361,87 @@ const MAX_SHARED_PROJECTS = 200;
 const MAX_SHARED_PROJECT_BYTES = 512 * 1024;
 const sharedProjects = new Map<string, SharedProject>();
 
-function isSafeRelativePath(p: string): boolean {
-  if (!p || p.length > 240) return false;
-  if (p.startsWith('/') || p.startsWith('\\') || p.includes('\0')) return false;
-  const segments = p.split('/');
-  return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..' && !seg.includes('\\'));
+// --- Zod Validation Schemas ---
+const AiAssistSchema = z.object({
+  action: z.enum(ALLOWED_ACTIONS).default('chat'),
+  prompt: z.string().trim().min(1).max(4000),
+  code: z.string().max(40_000).optional(),
+  language: z.string().max(40).optional(),
+  fileName: z.string().max(160).optional(),
+  errorMessage: z.string().max(4000).optional(),
+  provider: z.enum(['auto', 'gemini', 'openai']).optional(),
+  projectFiles: z
+    .array(
+      z.object({
+        path: z.string().max(200),
+        language: z.string().max(40).optional(),
+        content: z.string().max(12_000),
+      })
+    )
+    .max(15)
+    .optional(),
+});
+
+const UrlScanSchema = z.object({
+  url: z.string().trim().min(4).max(2048),
+});
+
+const ProxyRequestSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
+  url: z.string().trim().min(4).max(2048),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(100_000).optional(),
+});
+
+const GitHubCreateRepoSchema = z.object({
+  name: z.string().trim().min(1).max(100).regex(/^[a-zA-Z0-9._-]+$/),
+  description: z.string().max(300).optional(),
+  privateRepo: z.boolean().optional(),
+});
+
+const GitHubPushSchema = z.object({
+  owner: z.string().trim().min(1).max(100),
+  repo: z.string().trim().min(1).max(100),
+  branch: z.string().trim().min(1).max(100).default('main'),
+  message: z.string().trim().min(1).max(300),
+  files: z
+    .array(
+      z.object({
+        path: z.string().trim().min(1).max(240),
+        content: z.string().max(400_000),
+      })
+    )
+    .min(1)
+    .max(80),
+});
+
+const VercelDeploySchema = z.object({
+  projectName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-]+$/),
+  target: z.enum(['preview', 'production']).default('preview'),
+  files: z
+    .array(
+      z.object({
+        path: z.string().trim().min(1).max(240),
+        content: z.string().max(400_000),
+      })
+    )
+    .min(1)
+    .max(100),
+});
+
+function extractHeaderToken(req: Request, headerName: string): string | null {
+  const raw = req.headers[headerName.toLowerCase()];
+  if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim() || null;
+  }
+  return null;
 }
 
 // --- Express App Setup ---
@@ -246,14 +459,18 @@ async function createServer(): Promise<void> {
   // Serve public vendor modules (React ESM for sandboxed null-origin preview iframes)
   const vendorDir = path.resolve(ROOT_DIR, 'public', 'vendor');
   if (fs.existsSync(vendorDir)) {
-    app.use('/vendor', (_req, res, next) => {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      next();
-    }, express.static(vendorDir));
+    app.use(
+      '/vendor',
+      (_req, res, next) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        next();
+      },
+      express.static(vendorDir)
+    );
   }
 
-  app.use('/api', express.json({ limit: '768kb' }));
+  app.use('/api', express.json({ limit: '1mb' }));
   app.use('/api', apiRateLimiter);
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -266,62 +483,51 @@ async function createServer(): Promise<void> {
   });
 
   app.get('/api/ai/status', (_req: Request, res: Response) => {
+    const primary = selectAiProvider();
     res.json({
-      configured: aiProvider.isConfigured(),
-      provider: aiProvider.id,
-      model: aiProvider.model,
-      actions: Array.from(ALLOWED_ACTIONS),
+      configured: geminiProvider.isConfigured() || openaiProvider.isConfigured(),
+      provider: primary.id,
+      model: primary.model,
+      actions: [...ALLOWED_ACTIONS],
+      providers: [
+        { id: geminiProvider.id, configured: geminiProvider.isConfigured(), model: geminiProvider.model },
+        { id: openaiProvider.id, configured: openaiProvider.isConfigured(), model: openaiProvider.model },
+      ],
     });
   });
 
   app.post('/api/ai/assist', async (req: Request, res: Response) => {
-    if (!aiProvider.isConfigured()) {
+    const parsed = AiAssistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid AI request payload.' });
+      return;
+    }
+
+    const provider = selectAiProvider(parsed.data.provider);
+    if (!provider.isConfigured()) {
       res.status(503).json({
         error:
-          'No server-side AI model is currently configured. Set GEMINI_API_KEY in Settings > Secrets to enable AI assistance. All editor, preview, Python, and developer tools continue to work locally.',
+          'No server-side AI model is currently configured. Set GEMINI_API_KEY (or optional OPENAI_API_KEY) in server secrets to enable AI assistance. All editor, visual builder, database, quality scanner, and developer tools continue to work locally.',
       });
       return;
     }
 
-    const body = req.body as Record<string, unknown> | undefined;
-    if (!body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Invalid JSON request payload.' });
-      return;
-    }
-
-    const action = typeof body.action === 'string' ? (body.action as AIAction) : 'chat';
-    if (!ALLOWED_ACTIONS.has(action)) {
-      res.status(400).json({ error: 'Unsupported AI action requested.' });
-      return;
-    }
-
-    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-    if (!prompt || prompt.length > 4000) {
-      res.status(400).json({ error: 'Prompt must be between 1 and 4000 characters.' });
-      return;
-    }
-
-    const code = typeof body.code === 'string' ? body.code.slice(0, 40_000) : undefined;
-    const language = typeof body.language === 'string' ? body.language.slice(0, 40) : undefined;
-    const fileName = typeof body.fileName === 'string' ? body.fileName.slice(0, 120) : undefined;
-    const errorMessage = typeof body.errorMessage === 'string' ? body.errorMessage.slice(0, 4000) : undefined;
-
     try {
-      const result = await aiProvider.assist({
-        action,
-        prompt,
-        code,
-        language,
-        fileName,
-        errorMessage,
+      const result = await provider.assist({
+        action: parsed.data.action,
+        prompt: parsed.data.prompt,
+        code: parsed.data.code,
+        language: parsed.data.language,
+        fileName: parsed.data.fileName,
+        errorMessage: parsed.data.errorMessage,
+        projectFiles: parsed.data.projectFiles,
       });
       res.json(result);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'AI request failed.';
+      const rawMsg = err instanceof Error ? err.message : 'AI request failed.';
+      const message = redactSensitiveText(rawMsg);
       if (message === 'AI_NOT_CONFIGURED') {
-        res.status(503).json({
-          error: 'No server-side AI model is currently configured.',
-        });
+        res.status(503).json({ error: 'No server-side AI model is currently configured.' });
         return;
       }
       const status =
@@ -341,6 +547,563 @@ async function createServer(): Promise<void> {
     }
   });
 
+  // --- Live Website Security, Header, Performance & SEO URL Scanner (SSRF-safe) ---
+  app.post('/api/scan/url', async (req: Request, res: Response) => {
+    const parsed = UrlScanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid HTTP or HTTPS URL.' });
+      return;
+    }
+
+    try {
+      const targetUrl = await validateSafePublicUrl(parsed.data.url);
+      const start = performance.now();
+      const upstream = await fetch(targetUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { 'User-Agent': 'CodeLab-AI-Audit/1.0' },
+        signal: AbortSignal.timeout(8000),
+      });
+      const ttfbMs = Math.round(performance.now() - start);
+      const text = (await upstream.text()).slice(0, 512_000);
+      const totalMs = Math.round(performance.now() - start);
+
+      const headerNames = [
+        'strict-transport-security',
+        'content-security-policy',
+        'x-frame-options',
+        'x-content-type-options',
+        'referrer-policy',
+        'permissions-policy',
+        'access-control-allow-origin',
+        'cache-control',
+        'content-encoding',
+      ];
+      const headers: Record<string, string | null> = {};
+      for (const h of headerNames) {
+        headers[h] = upstream.headers.get(h);
+      }
+
+      const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text);
+      const descMatch = /<meta[^>]*name=["']description["'][^>]*content=["']([^"']*)["'][^>]*>/i.exec(text);
+      const canonicalMatch = /<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']*)["'][^>]*>/i.exec(text);
+      const ogTitleMatch = /<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']*)["'][^>]*>/i.exec(text);
+      const langMatch = /<html[^>]*lang=["']([^"']+)["']/i.exec(text);
+      const h1Count = (text.match(/<h1\b/gi) || []).length;
+      const jsonLdCount = (text.match(/type=["']application\/ld\+json["']/gi) || []).length;
+      const imgTags = text.match(/<img\b[^>]*>/gi) || [];
+      const imgMissingAlt = imgTags.filter((tag) => !/\balt\s*=/i.test(tag)).length;
+      const scriptCount = (text.match(/<script\b/gi) || []).length;
+
+      res.json({
+        url: targetUrl.toString(),
+        finalProtocol: targetUrl.protocol,
+        https: targetUrl.protocol === 'https:',
+        status: upstream.status,
+        redirectLocation: upstream.headers.get('location'),
+        timing: { ttfbMs, totalMs },
+        bytes: Buffer.byteLength(text, 'utf8'),
+        headers,
+        seo: {
+          title: titleMatch?.[1]?.trim() || null,
+          description: descMatch?.[1]?.trim() || null,
+          canonical: canonicalMatch?.[1]?.trim() || null,
+          ogTitle: ogTitleMatch?.[1]?.trim() || null,
+          htmlLang: langMatch?.[1]?.trim() || null,
+          h1Count,
+          jsonLdCount,
+          imgCount: imgTags.length,
+          imgMissingAlt,
+          scriptCount,
+        },
+      });
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Unable to scan URL.'),
+      });
+    }
+  });
+
+  // --- SSRF-Safe HTTP Proxy for API Playground ---
+  app.post('/api/proxy', async (req: Request, res: Response) => {
+    const parsed = ProxyRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid proxy request.' });
+      return;
+    }
+
+    try {
+      const targetUrl = await validateSafePublicUrl(parsed.data.url);
+      const forbiddenHeaders = new Set(['host', 'connection', 'content-length', 'cookie']);
+      const safeHeaders: Record<string, string> = {};
+      if (parsed.data.headers) {
+        for (const [k, v] of Object.entries(parsed.data.headers)) {
+          if (!forbiddenHeaders.has(k.toLowerCase())) {
+            safeHeaders[k] = v;
+          }
+        }
+      }
+
+      const start = performance.now();
+      const upstream = await fetch(targetUrl.toString(), {
+        method: parsed.data.method,
+        headers: safeHeaders,
+        body: parsed.data.method !== 'GET' ? parsed.data.body : undefined,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000),
+      });
+      const text = (await upstream.text()).slice(0, 512_000);
+      const durationMs = Math.round(performance.now() - start);
+
+      const resHeaders: Record<string, string> = {};
+      upstream.headers.forEach((v, k) => {
+        resHeaders[k] = v;
+      });
+
+      res.json({
+        status: upstream.status,
+        durationMs,
+        headers: resHeaders,
+        body: text,
+      });
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Proxy request failed.'),
+      });
+    }
+  });
+
+  // --- GitHub OAuth + Git API Proxy (Tokens stay strictly in client memory / headers) ---
+  app.get('/api/github/status', (_req: Request, res: Response) => {
+    const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+    const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+    res.json({
+      oauthConfigured: Boolean(clientId && clientSecret),
+    });
+  });
+
+  app.get('/api/github/oauth-url', (req: Request, res: Response) => {
+    const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+    if (!clientId || !process.env.GITHUB_CLIENT_SECRET?.trim()) {
+      res.status(503).json({
+        error: 'GitHub OAuth app credentials (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET) are not configured on the server. Use a fine-grained Personal Access Token in memory instead.',
+      });
+      return;
+    }
+    const appUrl = (process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const state = crypto.randomBytes(12).toString('hex');
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: `${appUrl}/auth/github/callback`,
+      scope: 'repo read:user',
+      state,
+    });
+    res.json({ url: `https://github.com/login/oauth/authorize?${params.toString()}` });
+  });
+
+  app.get('/auth/github/callback', async (req: Request, res: Response) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+    const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+
+    if (!code || !clientId || !clientSecret) {
+      res.status(400).send('<p>GitHub OAuth configuration or authorization code missing.</p>');
+      return;
+    }
+
+    try {
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+        }),
+      });
+      const tokenData = (await tokenRes.json()) as { access_token?: string; error_description?: string };
+      if (!tokenData.access_token) {
+        res.status(400).send(`<p>GitHub OAuth error: ${tokenData.error_description || 'Token exchange failed.'}</p>`);
+        return;
+      }
+
+      const payloadJson = JSON.stringify({
+        type: 'CODELAB_GITHUB_OAUTH',
+        token: tokenData.access_token,
+      });
+
+      res.send(`<!DOCTYPE html>
+<html><body><p>Authentication complete. Closing window...</p>
+<script>
+if (window.opener) {
+  window.opener.postMessage(${payloadJson}, window.location.origin);
+  window.close();
+}
+</script></body></html>`);
+    } catch {
+      res.status(500).send('<p>Failed to complete GitHub OAuth exchange.</p>');
+    }
+  });
+
+  app.get('/api/github/repos', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-github-token');
+    if (!token) {
+      res.status(401).json({ error: 'GitHub token required in X-GitHub-Token header.' });
+      return;
+    }
+
+    try {
+      const [userRes, reposRes] = await Promise.all([
+        fetch('https://api.github.com/user', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'CodeLab-AI' },
+        }),
+        fetch('https://api.github.com/user/repos?sort=updated&per_page=30', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'CodeLab-AI' },
+        }),
+      ]);
+      if (!userRes.ok || !reposRes.ok) {
+        res.status(userRes.status === 401 ? 401 : 502).json({ error: 'GitHub authentication or API lookup failed.' });
+        return;
+      }
+      const user = (await userRes.json()) as { login: string; avatar_url?: string };
+      const repos = (await reposRes.json()) as Array<Record<string, unknown>>;
+      res.json({
+        user: { login: user.login, avatarUrl: user.avatar_url },
+        repos: repos.map((r) => ({
+          id: r.id,
+          name: r.name,
+          fullName: r.full_name,
+          private: r.private,
+          defaultBranch: r.default_branch,
+          htmlUrl: r.html_url,
+          updatedAt: r.updated_at,
+        })),
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'GitHub request failed.') });
+    }
+  });
+
+  app.get('/api/github/repo/files', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-github-token');
+    const owner = String(req.query.owner || '').trim();
+    const repo = String(req.query.repo || '').trim();
+    const branch = String(req.query.branch || 'main').trim();
+    if (!token || !/^[a-zA-Z0-9._-]+$/.test(owner) || !/^[a-zA-Z0-9._-]+$/.test(repo)) {
+      res.status(400).json({ error: 'Valid GitHub token, owner, and repo are required.' });
+      return;
+    }
+
+    try {
+      const ghHeaders = {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'CodeLab-AI',
+      };
+      const [treeRes, commitsRes] = await Promise.all([
+        fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`, { headers: ghHeaders }),
+        fetch(`https://api.github.com/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=10`, { headers: ghHeaders }),
+      ]);
+      if (!treeRes.ok) {
+        res.status(treeRes.status).json({ error: 'Could not read repository file tree.' });
+        return;
+      }
+      const treeData = (await treeRes.json()) as { tree?: Array<{ path: string; type: string; size?: number; sha: string }> };
+      const blobs = (treeData.tree || [])
+        .filter((item) => item.type === 'blob' && isSafeRelativePath(item.path) && (item.size ?? 0) < 180_000)
+        .filter((item) => !/\.(png|jpe?g|gif|webp|ico|woff2?|pdf|zip|exe)$/i.test(item.path))
+        .slice(0, 45);
+
+      const files: Array<{ path: string; content: string }> = [];
+      for (const blob of blobs) {
+        const blobRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/blobs/${blob.sha}`, { headers: ghHeaders });
+        if (!blobRes.ok) continue;
+        const blobJson = (await blobRes.json()) as { content?: string; encoding?: string };
+        if (blobJson.encoding === 'base64' && blobJson.content) {
+          const decoded = Buffer.from(blobJson.content.replace(/\n/g, ''), 'base64').toString('utf8');
+          if (!decoded.includes('\0')) {
+            files.push({ path: blob.path, content: decoded });
+          }
+        }
+      }
+
+      const commits = commitsRes.ok
+        ? ((await commitsRes.json()) as Array<{ sha: string; commit: { message: string; author?: { date?: string; name?: string } } }>).map((c) => ({
+            sha: c.sha.slice(0, 7),
+            message: c.commit.message.split('\n')[0],
+            author: c.commit.author?.name || 'unknown',
+            date: c.commit.author?.date || '',
+          }))
+        : [];
+
+      res.json({ files, commits });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to fetch repo files.') });
+    }
+  });
+
+  app.post('/api/github/repos', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-github-token');
+    if (!token) {
+      res.status(401).json({ error: 'GitHub token required.' });
+      return;
+    }
+    const parsed = GitHubCreateRepoSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid repository parameters.' });
+      return;
+    }
+
+    try {
+      const ghRes = await fetch('https://api.github.com/user/repos', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'CodeLab-AI',
+        },
+        body: JSON.stringify({
+          name: parsed.data.name,
+          description: parsed.data.description || 'Created with CodeLab AI',
+          private: Boolean(parsed.data.privateRepo),
+          auto_init: true,
+        }),
+      });
+      const data = (await ghRes.json()) as Record<string, unknown>;
+      if (!ghRes.ok) {
+        res.status(ghRes.status).json({ error: String(data.message || 'Could not create repository.') });
+        return;
+      }
+      res.status(201).json({
+        name: data.name,
+        fullName: data.full_name,
+        defaultBranch: data.default_branch,
+        htmlUrl: data.html_url,
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'GitHub API error.') });
+    }
+  });
+
+  app.post('/api/github/push', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-github-token');
+    if (!token) {
+      res.status(401).json({ error: 'GitHub token required.' });
+      return;
+    }
+    const parsed = GitHubPushSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid push payload.' });
+      return;
+    }
+
+    const { owner, repo, branch, message, files } = parsed.data;
+    if (!/^[a-zA-Z0-9._-]+$/.test(owner) || !/^[a-zA-Z0-9._-]+$/.test(repo) || files.some((f) => !isSafeRelativePath(f.path))) {
+      res.status(400).json({ error: 'Invalid repository or file paths.' });
+      return;
+    }
+
+    const ghHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'CodeLab-AI',
+    };
+
+    try {
+      const refRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`, {
+        headers: ghHeaders,
+      });
+      if (!refRes.ok) {
+        res.status(refRes.status).json({ error: `Branch "${branch}" not found on ${owner}/${repo}.` });
+        return;
+      }
+      const refJson = (await refRes.json()) as { object: { sha: string } };
+      const headSha = refJson.object.sha;
+
+      const commitRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/commits/${headSha}`, {
+        headers: ghHeaders,
+      });
+      const commitJson = (await commitRes.json()) as { tree: { sha: string } };
+
+      const treeEntries = [];
+      for (const f of files) {
+        const blobRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/blobs`, {
+          method: 'POST',
+          headers: ghHeaders,
+          body: JSON.stringify({ content: f.content, encoding: 'utf-8' }),
+        });
+        const blobJson = (await blobRes.json()) as { sha: string };
+        treeEntries.push({ path: f.path, mode: '100644', type: 'blob', sha: blobJson.sha });
+      }
+
+      const newTreeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees`, {
+        method: 'POST',
+        headers: ghHeaders,
+        body: JSON.stringify({ base_tree: commitJson.tree.sha, tree: treeEntries }),
+      });
+      const newTree = (await newTreeRes.json()) as { sha: string };
+
+      const newCommitRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/commits`, {
+        method: 'POST',
+        headers: ghHeaders,
+        body: JSON.stringify({ message, tree: newTree.sha, parents: [headSha] }),
+      });
+      const newCommit = (await newCommitRes.json()) as { sha: string; html_url?: string };
+
+      const updateRefRes = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`,
+        {
+          method: 'PATCH',
+          headers: ghHeaders,
+          body: JSON.stringify({ sha: newCommit.sha }),
+        }
+      );
+      if (!updateRefRes.ok) {
+        res.status(updateRefRes.status).json({ error: 'Failed to update branch ref on GitHub.' });
+        return;
+      }
+
+      res.json({
+        sha: newCommit.sha.slice(0, 7),
+        commitUrl: newCommit.html_url || `https://github.com/${owner}/${repo}/commit/${newCommit.sha}`,
+        filesPushed: files.length,
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'GitHub push failed.') });
+    }
+  });
+
+  // --- Vercel Deployment Adapter (User-authorized X-Vercel-Token) ---
+  app.get('/api/deploy/vercel/projects', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-vercel-token');
+    if (!token) {
+      res.status(401).json({ error: 'Vercel API token required in X-Vercel-Token header.' });
+      return;
+    }
+
+    try {
+      const vRes = await fetch('https://api.vercel.com/v9/projects?limit=20', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await vRes.json()) as { projects?: Array<Record<string, unknown>>; error?: { message?: string } };
+      if (!vRes.ok) {
+        res.status(vRes.status).json({ error: data.error?.message || 'Vercel projects lookup failed.' });
+        return;
+      }
+      res.json({
+        projects: (data.projects || []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          framework: p.framework,
+          updatedAt: p.updatedAt,
+        })),
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'Vercel API error.') });
+    }
+  });
+
+  app.post('/api/deploy/vercel/deploy', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-vercel-token');
+    if (!token) {
+      res.status(401).json({ error: 'Vercel API token required.' });
+      return;
+    }
+    const parsed = VercelDeploySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid deployment payload.' });
+      return;
+    }
+    if (parsed.data.files.some((f) => !isSafeRelativePath(f.path))) {
+      res.status(400).json({ error: 'Unsafe file path detected.' });
+      return;
+    }
+
+    try {
+      const vRes = await fetch('https://api.vercel.com/v13/deployments', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: parsed.data.projectName,
+          target: parsed.data.target === 'production' ? 'production' : undefined,
+          files: parsed.data.files.map((f) => ({
+            file: f.path,
+            data: f.content,
+          })),
+          projectSettings: {
+            framework: null,
+          },
+        }),
+      });
+      const data = (await vRes.json()) as Record<string, unknown>;
+      if (!vRes.ok) {
+        const errObj = data.error as { message?: string } | undefined;
+        res.status(vRes.status).json({ error: errObj?.message || 'Vercel deployment failed.' });
+        return;
+      }
+
+      res.status(201).json({
+        id: data.id,
+        url: data.url ? `https://${data.url}` : null,
+        inspectorUrl: data.inspectorUrl || null,
+        readyState: data.readyState || data.status || 'QUEUED',
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'Vercel deployment request failed.') });
+    }
+  });
+
+  app.get('/api/deploy/vercel/deployments/:id', async (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-vercel-token');
+    const id = String(req.params.id || '').trim();
+    if (!token || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      res.status(400).json({ error: 'Valid deployment ID and Vercel token required.' });
+      return;
+    }
+
+    try {
+      const [depRes, eventsRes] = await Promise.all([
+        fetch(`https://api.vercel.com/v13/deployments/${id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`https://api.vercel.com/v3/deployments/${id}/events`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+      const depData = (await depRes.json()) as Record<string, unknown>;
+      if (!depRes.ok) {
+        res.status(depRes.status).json({ error: 'Unable to fetch deployment status.' });
+        return;
+      }
+      const eventsRaw = eventsRes.ok ? ((await eventsRes.json()) as Array<{ text?: string; created?: number }>) : [];
+      const logs = Array.isArray(eventsRaw)
+        ? eventsRaw
+            .map((ev) => ev.text)
+            .filter((t): t is string => Boolean(t))
+            .slice(-30)
+        : [];
+
+      res.json({
+        id: depData.id,
+        readyState: depData.readyState,
+        url: depData.url ? `https://${depData.url}` : null,
+        inspectorUrl: depData.inspectorUrl || null,
+        logs,
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: redactSensitiveText(err instanceof Error ? err.message : 'Unable to poll deployment.') });
+    }
+  });
+
+  // --- Shareable Project Snapshot Endpoints ---
   app.post('/api/share', (req: Request, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     if (!body || typeof body !== 'object') {
@@ -380,12 +1143,7 @@ async function createServer(): Promise<void> {
         res.status(413).json({ error: 'Shared project exceeds the 512 KB snapshot limit.' });
         return;
       }
-      sanitizedFiles.push({
-        path: filePath,
-        name: fileName,
-        language,
-        content,
-      });
+      sanitizedFiles.push({ path: filePath, name: fileName, language, content });
     }
 
     if (sharedProjects.size >= MAX_SHARED_PROJECTS) {

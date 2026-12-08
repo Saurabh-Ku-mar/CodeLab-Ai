@@ -1,22 +1,96 @@
 import React, { useEffect, useState } from 'react';
-import { Keyboard, Menu, Moon, Sun, X } from 'lucide-react';
-import { AiAssistantPanel } from './components/AiAssistantPanel';
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  ChevronDown,
+  Code2,
+  Database,
+  FolderGit2,
+  FolderKanban,
+  Globe,
+  Home,
+  Keyboard,
+  Layers,
+  LayoutGrid,
+  LayoutTemplate,
+  Menu,
+  Moon,
+  Rocket,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  User,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { AiWebsiteBuilderView } from './components/AiWebsiteBuilderView';
+import { ApiPlaygroundView } from './components/ApiPlaygroundView';
 import { DocsView, HomeView, ProjectsView, SettingsView, TemplatesView } from './components/AppViews';
+import { AuthModal } from './components/AuthModal';
+import { ComponentLibraryView } from './components/ComponentLibraryView';
+import { DatabaseStudioView } from './components/DatabaseStudioView';
 import { DevToolsView } from './components/DevToolsView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { AnalyticsView, DeploymentsView, GitHubIntegrationsView } from './components/GitHubAndDeployViews';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { PlaygroundWorkspace } from './components/PlaygroundWorkspace';
+import { PerformanceStudioView, SecurityCenterView, SeoStudioView } from './components/QualityStudios';
+import { VisualBuilderView } from './components/VisualBuilderView';
+import { useAuthStore } from './store/useAuthStore';
 import { useIdeStore } from './store/useIdeStore';
 import type { AppSection } from './types/ide';
 
-const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
-  { id: 'home', label: 'Home' },
-  { id: 'playground', label: 'Playground' },
-  { id: 'projects', label: 'My Projects' },
+const PRIMARY_NAV: Array<{ id: AppSection; label: string }> = [
+  { id: 'home', label: 'Dashboard' },
+  { id: 'playground', label: 'Code Editor' },
+  { id: 'visual-builder', label: 'Visual Builder' },
+  { id: 'ai-builder', label: 'AI Builder' },
+  { id: 'projects', label: 'My Websites' },
   { id: 'templates', label: 'Templates' },
-  { id: 'devtools', label: 'Tools' },
-  { id: 'docs', label: 'Docs' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'ai', label: 'AI Assistant' },
+  { id: 'database', label: 'Database' },
+  { id: 'deployments', label: 'Deploy' },
+];
+
+const ALL_STUDIOS_MENU: Array<{
+  group: string;
+  items: Array<{ id: AppSection; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}> = [
+  {
+    group: 'Create & Design',
+    items: [
+      { id: 'home', label: 'Dashboard Overview', icon: Home },
+      { id: 'visual-builder', label: 'Visual Drag & Drop Builder', icon: LayoutTemplate },
+      { id: 'ai-builder', label: 'AI Website Builder', icon: Sparkles },
+      { id: 'templates', label: 'Starter Templates (15)', icon: LayoutGrid },
+      { id: 'components', label: 'Component Library', icon: Layers },
+    ],
+  },
+  {
+    group: 'Developer & Backend',
+    items: [
+      { id: 'playground', label: 'Code Editor & Preview', icon: Code2 },
+      { id: 'database', label: 'Supabase Database Studio', icon: Database },
+      { id: 'api-playground', label: 'API Playground', icon: Send },
+      { id: 'devtools', label: '17 Developer Tools', icon: Wrench },
+    ],
+  },
+  {
+    group: 'Quality, Manage & Deploy',
+    items: [
+      { id: 'projects', label: 'My Websites & Cloud Sync', icon: FolderKanban },
+      { id: 'seo', label: 'SEO Studio & Sitemaps', icon: Globe },
+      { id: 'security', label: 'Security & OSV Center', icon: ShieldCheck },
+      { id: 'performance', label: 'Performance & WCAG Audit', icon: Activity },
+      { id: 'analytics', label: 'Analytics & Fair-Use', icon: BarChart3 },
+      { id: 'integrations', label: 'GitHub Integration', icon: FolderGit2 },
+      { id: 'deployments', label: 'Vercel & Export Deploy', icon: Rocket },
+      { id: 'docs', label: 'Documentation', icon: BookOpen },
+      { id: 'settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
 
 export default function App() {
@@ -27,12 +101,18 @@ export default function App() {
   const settings = useIdeStore((s) => s.settings);
   const updateSettings = useIdeStore((s) => s.updateSettings);
 
+  const authUser = useAuthStore((s) => s.user);
+  const refreshConnection = useAuthStore((s) => s.refreshConnection);
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   useEffect(() => {
     void init();
-  }, [init]);
+    void refreshConnection();
+  }, [init, refreshConnection]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -43,37 +123,35 @@ export default function App() {
             target.tagName === 'TEXTAREA' ||
             target.tagName === 'SELECT' ||
             target.isContentEditable ||
-            target.closest('.cm-editor'))
+            target.closest('.cm-editor') ||
+            target.closest('.monaco-editor'))
       );
 
-      // Alt + K: Toggle Keyboard Shortcuts modal anywhere
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
         return;
       }
 
-      // Shift + ? outside text inputs / CodeMirror editor
       if (!isTextInput && e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
         return;
       }
 
-      // Alt + T: Toggle Dark / Light theme
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
         return;
       }
 
-      // Alt + 1..8: Global section navigation
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const idx = Number(e.key) - 1;
-        if (idx >= 0 && idx < NAV_ITEMS.length) {
+        if (idx >= 0 && idx < PRIMARY_NAV.length) {
           e.preventDefault();
-          setActiveSection(NAV_ITEMS[idx].id);
+          setActiveSection(PRIMARY_NAV[idx].id);
           setMobileMenuOpen(false);
+          setStudioMenuOpen(false);
         }
       }
     };
@@ -90,125 +168,234 @@ export default function App() {
     );
   }
 
+  const renderSection = () => {
+    switch (activeSection) {
+      case 'playground':
+        return <PlaygroundWorkspace />;
+      case 'visual-builder':
+        return <VisualBuilderView />;
+      case 'ai':
+      case 'ai-builder':
+        return <AiWebsiteBuilderView />;
+      case 'home':
+      case 'dashboard':
+        return <HomeView />;
+      case 'projects':
+        return <ProjectsView />;
+      case 'templates':
+        return <TemplatesView />;
+      case 'components':
+        return <ComponentLibraryView />;
+      case 'database':
+        return <DatabaseStudioView onOpenAuthModal={() => setAuthModalOpen(true)} />;
+      case 'api-playground':
+        return <ApiPlaygroundView />;
+      case 'seo':
+        return <SeoStudioView />;
+      case 'security':
+        return <SecurityCenterView />;
+      case 'performance':
+        return <PerformanceStudioView />;
+      case 'analytics':
+        return <AnalyticsView />;
+      case 'integrations':
+        return <GitHubIntegrationsView />;
+      case 'deployments':
+        return <DeploymentsView />;
+      case 'devtools':
+        return <DevToolsView />;
+      case 'docs':
+        return <DocsView onOpenShortcuts={() => setShortcutsOpen(true)} />;
+      case 'settings':
+        return <SettingsView />;
+    }
+  };
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#F8FAFC] text-[#0F172A] dark:bg-[#050B16] dark:text-[#F1F5F9]">
-      {/* Primary Top Navigation Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 dark:border-[#1E2D45] dark:bg-[#091426]">
-        <button
-          type="button"
-          onClick={() => setActiveSection('home')}
-          className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0 text-slate-900 dark:text-[#F1F5F9]"
-        >
-          CodeLab AI
-        </button>
-
-        {/* Desktop Nav Links */}
-        <nav className="hidden items-center gap-5 overflow-x-auto md:flex" aria-label="Primary">
-          {NAV_ITEMS.map((item) => (
+    <ErrorBoundary>
+      <div className="flex h-screen flex-col overflow-hidden bg-[#F8FAFC] text-[#0F172A] dark:bg-[#050B16] dark:text-[#F1F5F9]">
+        {/* Primary Top Navigation Header */}
+        <header className="relative flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 dark:border-[#1E2D45] dark:bg-[#091426]">
+          <div className="flex items-center gap-3">
             <button
-              key={item.id}
               type="button"
-              onClick={() => setActiveSection(item.id)}
-              className={`whitespace-nowrap shrink-0 border-b-2 py-3 text-xs font-medium transition-colors ${
-                activeSection === item.id
-                  ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
-              }`}
+              onClick={() => {
+                setActiveSection('home');
+                setStudioMenuOpen(false);
+              }}
+              className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0 text-slate-900 dark:text-[#F1F5F9]"
             >
-              {item.label}
+              CodeLab AI
             </button>
-          ))}
-        </nav>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShortcutsOpen(true)}
-            aria-label="Open keyboard shortcuts"
-            title="Keyboard shortcuts (Alt + K)"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
-          >
-            <Keyboard className="h-4 w-4" />
-          </button>
+            <div className="relative hidden lg:block">
+              <button
+                type="button"
+                onClick={() => setStudioMenuOpen((o) => !o)}
+                className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+              >
+                <span>Studios</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
-            }
-            aria-label="Toggle color theme"
-            title="Toggle color theme (Alt + T)"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
-          >
-            {settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+              {studioMenuOpen && (
+                <div className="fixed inset-x-4 top-14 z-50 mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-[#1E2D45] dark:bg-[#091426]">
+                  <div className="grid gap-6 md:grid-cols-3">
+                    {ALL_STUDIOS_MENU.map((grp) => (
+                      <div key={grp.group}>
+                        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                          {grp.group}
+                        </div>
+                        <div className="space-y-1">
+                          {grp.items.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveSection(item.id);
+                                  setStudioMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                                  activeSection === item.id
+                                    ? 'bg-cyan-500/15 font-semibold text-cyan-700 dark:text-cyan-300'
+                                    : 'text-slate-700 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]'
+                                }`}
+                              >
+                                <Icon className="h-3.5 w-3.5 shrink-0" />
+                                <span>{item.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((o) => !o)}
-            aria-label="Toggle navigation menu"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 md:hidden dark:border-[#1E2D45] dark:text-[#A8B6C8]"
-          >
-            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <nav className="border-b border-slate-200 bg-white p-2 md:hidden dark:border-[#1E2D45] dark:bg-[#091426]">
-          <div className="grid grid-cols-2 gap-1">
-            {NAV_ITEMS.map((item) => (
+          {/* Desktop Quick Nav Links */}
+          <nav className="hidden items-center gap-4 overflow-x-auto md:flex" aria-label="Primary">
+            {PRIMARY_NAV.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => {
                   setActiveSection(item.id);
-                  setMobileMenuOpen(false);
+                  setStudioMenuOpen(false);
                 }}
-                className={`min-h-[40px] rounded-lg px-3 text-left text-xs font-medium ${
-                  activeSection === item.id
-                    ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                    : 'text-slate-700 dark:text-[#A8B6C8]'
+                className={`whitespace-nowrap shrink-0 border-b-2 py-3 text-xs font-medium transition-colors ${
+                  activeSection === item.id ||
+                  (item.id === 'home' && activeSection === 'dashboard') ||
+                  (item.id === 'ai-builder' && activeSection === 'ai')
+                    ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
+                    : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
                 }`}
               >
                 {item.label}
               </button>
             ))}
-          </div>
-        </nav>
-      )}
+          </nav>
 
-      {/* Main Content Viewport */}
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        {activeSection === 'playground' ? (
-          <PlaygroundWorkspace />
-        ) : activeSection === 'home' ? (
-          <HomeView />
-        ) : activeSection === 'projects' ? (
-          <ProjectsView />
-        ) : activeSection === 'templates' ? (
-          <TemplatesView />
-        ) : activeSection === 'devtools' ? (
-          <DevToolsView />
-        ) : activeSection === 'docs' ? (
-          <DocsView onOpenShortcuts={() => setShortcutsOpen(true)} />
-        ) : activeSection === 'settings' ? (
-          <SettingsView />
-        ) : (
-          <div className="mx-auto h-full max-w-5xl p-4 md:p-6">
-            <div className="h-full overflow-hidden rounded-xl border border-slate-200 dark:border-[#1E2D45]">
-              <AiAssistantPanel />
+          {/* Right Controls */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+              title="Cloud Account & Supabase Sync"
+            >
+              <User className="h-3.5 w-3.5 text-cyan-500" />
+              <span className="hidden max-w-[110px] truncate sm:inline">
+                {authUser ? authUser.email?.split('@')[0] : 'Account'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label="Open keyboard shortcuts"
+              title="Keyboard shortcuts (Alt + K)"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            >
+              <Keyboard className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+              }
+              aria-label="Toggle color theme"
+              title="Toggle color theme (Alt + T)"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            >
+              {settings.theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              aria-label="Toggle navigation menu"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 lg:hidden dark:border-[#1E2D45] dark:text-[#A8B6C8]"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile / Tablet Full Studio Drawer */}
+        {mobileMenuOpen && (
+          <nav className="max-h-[70vh] overflow-y-auto border-b border-slate-200 bg-white p-3 lg:hidden dark:border-[#1E2D45] dark:bg-[#091426]">
+            <div className="space-y-4">
+              {ALL_STUDIOS_MENU.map((grp) => (
+                <div key={grp.group}>
+                  <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                    {grp.group}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {grp.items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveSection(item.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`flex min-h-[40px] items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium ${
+                            activeSection === item.id
+                              ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                              : 'text-slate-700 dark:text-[#A8B6C8]'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
-          </div>
+          </nav>
         )}
-      </main>
 
-      <KeyboardShortcutsModal
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-      />
-    </div>
+        {/* Main Content Viewport */}
+        <main className="min-h-0 flex-1 overflow-y-auto" onClick={() => studioMenuOpen && setStudioMenuOpen(false)}>
+          {renderSection()}
+        </main>
+
+        <KeyboardShortcutsModal
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+        />
+        <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      </div>
+    </ErrorBoundary>
   );
 }

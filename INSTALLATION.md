@@ -11,7 +11,7 @@
    ```bash
    npm install
    ```
-2. Copy environment template if you plan to configure optional server secrets:
+2. Copy environment template if you plan to configure optional server secrets (AI, GitHub OAuth, or default Supabase):
    ```bash
    cp .env.example .env
    ```
@@ -19,6 +19,10 @@
    ```bash
    npm run dev
    ```
+
+## Optional Supabase Schema Setup
+
+If you connect a Supabase project for Auth, Cloud Sync, or Database Studio SQL auditing, apply the SQL migration in `supabase/migrations/202612080001_codelab_schema.sql` using the Supabase SQL Editor or Supabase CLI (`supabase db push`).
 
 ## Production Build & Run
 

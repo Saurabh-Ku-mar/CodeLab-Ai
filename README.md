@@ -1,16 +1,40 @@
 # CodeLab AI
 
-CodeLab AI is a browser-based online coding playground and multi-file Web IDE built with React, TypeScript, Tailwind CSS, CodeMirror 6, Zustand, IndexedDB, Pyodide WebAssembly, and an Express server.
+**Build. Design. Code. Secure. Manage. Deploy.**  
+*Founded by Saurabh Kumar.*
 
-## Features
+CodeLab AI is a local-first, cloud-ready, free-to-use AI-powered website development platform and multi-file Web IDE built with React 19, TypeScript, Tailwind CSS v4, CodeMirror 6 (with optional Monaco Editor), Zustand, IndexedDB, Pyodide WebAssembly, Supabase integration, and Express 4.
 
-- **Multi-File CodeMirror 6 Editor**: Syntax highlighting across 20 languages, line numbers, code folding, bracket matching, find & replace, undo/redo, and formatting.
-- **Sandboxed Web Preview**: Multi-file HTML, CSS, SCSS, JavaScript, TypeScript, JSX, TSX, and React 19 projects execute inside an origin-isolated `<iframe sandbox="allow-scripts allow-forms allow-modals">` with live console, error, and fetch network capture.
-- **On-Demand Python Execution**: Executes Python 3 code inside an isolated Web Worker using Pyodide WebAssembly with download progress and worker termination (`Stop`).
-- **11 Starter Templates**: Blank HTML, Portfolio, Landing Page, Responsive Dashboard, Login Page, Registration Page, Blog, E-Commerce Frontend, React TSX App, Modular JavaScript App, and Python Playground.
-- **17 Developer Tools**: JSON validator/formatter, HTML validator, CSS diagnostics, code formatter/minifier, regex tester, Markdown preview, color/WCAG contrast picker, Base64/URL/HTML entity codecs, timestamp converter, diff viewer, and cross-file search.
-- **Local-First Persistence & ZIP Import/Export**: Projects, settings, and restore snapshots persist in IndexedDB. Export or import `.zip` archives with path-traversal and size limits.
-- **Optional AI Coding Assistant**: Server-side Gemini integration behind `/api/ai/*` with diff review before applying changes. All core IDE features operate without any AI key.
+## Six Integrated Workspaces
+
+1. **Create Studio**:
+   - **AI Website Builder**: Prompt-to-multi-file website generator with inspect-before-apply file diff review plus conversational AI Coding Assistant.
+   - **Visual Drag-and-Drop Builder**: Bidirectional section & page editor (`index.html` + `styles.css`), live device switcher (Desktop / Tablet / Mobile), and design-token theme editor operating on the same underlying project files.
+   - **15 Starter Templates**: 11 original templates (Blank HTML, Portfolio, Landing Page, Responsive Dashboard, Login Page, Registration Page, Blog, E-Commerce Frontend, React TSX App, Modular JavaScript App, Python Playground) plus 4 Full-Stack starters (Tailwind SaaS Starter, Next.js App Router Starter, Supabase Full-Stack Starter, Node ESM API Starter).
+   - **Component Library**: Reusable HTML & TSX sections insertable directly into the active project.
+
+2. **Developer Studio**:
+   - **CodeMirror 6 (Default) & Optional Monaco Editor**: Syntax highlighting across 20 languages, multi-tab editing, line numbers, code folding, formatting, diagnostics, and an instant editor engine switcher in Settings.
+   - **Sandboxed Live Preview & Package Manager**: Multi-file HTML/CSS/SCSS/JS/TS/JSX/TSX/React 19 preview inside an origin-isolated `<iframe>`, plus npm registry search updating `package.json` and auto-injecting ES module import maps.
+   - **On-Demand Python Execution**: Pyodide WebAssembly execution in an isolated Web Worker.
+   - **17 Developer Tools**: JSON validator/formatter, HTML/CSS diagnostics, formatter/minifier, regex tester, Markdown preview, WCAG contrast checker, Base64/URL/HTML codecs, timestamps, diff viewer, and cross-file search.
+
+3. **Backend & Database Studio**:
+   - **Supabase Studio**: Schema/table inspector via PostgREST OpenAPI, table row browser, SQL & RLS audit helpers, `project-assets` storage browser, and Realtime channel tester (supports env config or Bring-Your-Own Supabase project).
+   - **API Playground**: Browser and SSRF-protected server-proxy HTTP client with generated `fetch` and `curl` snippets.
+
+4. **Website Management Studio**:
+   - **My Websites & Cloud Sync**: Local IndexedDB management, `.zip` export/import, and conflict-safe push/pull synchronization to Supabase.
+   - **GitHub Integration**: OAuth/session-backed repository creation and file commits via `/api/github/*`.
+   - **Deployments & Analytics**: Real Vercel deployment creation/status polling via `/api/deploy/vercel/*`, `vercel.json` / `Dockerfile` / ZIP bundle export, and transparent browser session & fair-use tracking.
+
+5. **Quality & Security Studio**:
+   - **SEO Studio**: Local source audits, live URL HTTP header/SEO inspection (`/api/scan/url`), `sitemap.xml`, and `robots.txt` generators.
+   - **Security Center**: Exposed-secret scanner, XSS/eval checks, and live npm dependency CVE auditing via `api.osv.dev`.
+   - **Performance & WCAG Studio**: Asset weight analysis, render-blocking script detection, viewport checks, and HTML accessibility landmark/alt-text audits.
+
+6. **AI Studio**:
+   - Server-side Gemini (`@google/genai`) and optional OpenAI-compatible provider adapter behind `/api/ai/*`. All core IDE, Visual Builder, Database, Quality, and Export features operate even when no AI key is configured.
 
 ## Quick Start
 

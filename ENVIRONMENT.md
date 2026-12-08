@@ -1,11 +1,16 @@
 # Environment Variables
 
-All core local IDE features (multi-file editing, HTML/CSS/JS/TS/React preview, Pyodide Python execution, IndexedDB storage, ZIP import/export, and all 17 developer tools) work with **zero environment variables configured**.
+All core local platform features (Visual Builder, multi-file CodeMirror/Monaco editing, HTML/CSS/JS/TS/React preview, Pyodide Python execution, IndexedDB storage, ZIP import/export, local SEO/Security/WCAG scanners, and all 17 developer tools) work with **zero environment variables configured**.
 
 | Variable | Scope | Required | Purpose |
 | --- | --- | --- | --- |
-| `GEMINI_API_KEY` | Server only | Optional | Enables `/api/ai/*` AI Coding Assistant endpoints via `@google/genai`. |
-| `APP_URL` | Server only | Optional | Base application URL for self-referential links. |
+| `GEMINI_API_KEY` | Server only | Optional | Enables `/api/ai/*` AI Website Builder & Coding Assistant endpoints via `@google/genai`. |
+| `OPENAI_API_KEY` | Server only | Optional | Optional OpenAI-compatible server-side AI provider fallback. |
+| `OPENAI_BASE_URL` | Server only | Optional | Base URL for OpenAI-compatible API (defaults to `https://api.openai.com/v1`). |
+| `GITHUB_CLIENT_ID` | Server only | Optional | Enables GitHub OAuth sign-in flow at `/api/github/oauth/start`. |
+| `GITHUB_CLIENT_SECRET` | Server only | Optional | Server-side OAuth token exchange at `/auth/github/callback`. |
+| `APP_URL` | Server only | Optional | Base application URL for self-referential links and OAuth redirect URIs. |
 | `PORT` | Server only | Optional | HTTP server port (defaults to `3000`). |
-| `VITE_SUPABASE_URL` | Client | Optional | Enables optional Supabase cloud sync when configured. |
-| `VITE_SUPABASE_ANON_KEY` | Client | Optional | Public anon key for optional Supabase client integration. |
+| `VITE_SUPABASE_URL` | Client | Optional | Enables default Supabase Auth, Database Studio, and Cloud Sync. |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Client | Optional | Preferred public publishable key (`sb_publishable_...`) for Supabase client access. |
+| `VITE_SUPABASE_ANON_KEY` | Client | Optional | Legacy public anon key fallback for Supabase client integration (users can also connect a BYO Supabase project directly in the UI). |

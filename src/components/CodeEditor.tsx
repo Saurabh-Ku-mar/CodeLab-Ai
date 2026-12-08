@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
 import {
   EditorView,
@@ -32,6 +32,8 @@ import { ALL_LANGUAGES, getCodeMirrorLanguageExtension, LANGUAGE_REGISTRY } from
 import { formatCode } from '../lib/formatter';
 import { useIdeStore } from '../store/useIdeStore';
 import type { SupportedLanguage } from '../types/ide';
+
+const LazyMonacoCodeEditor = lazy(() => import('./MonacoCodeEditor'));
 
 const darkThemeExtension = [
   oneDark,
@@ -86,6 +88,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ onRunRequested, onOpenAi
   const updateFileLanguage = useIdeStore((s) => s.updateFileLanguage);
   const saveCurrentProject = useIdeStore((s) => s.saveCurrentProject);
   const registerEditorCommands = useIdeStore((s) => s.registerEditorCommands);
+  const updateSettings = useIdeStore((s) => s.updateSettings);
 
   const activeFile = activeProject?.files.find((f) => f.path === activeProject.activeFilePath);
 
@@ -102,6 +105,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ onRunRequested, onOpenAi
   activePathRef.current = activeFile?.path;
 
   useEffect(() => {
+    if (settings.editorEngine !== 'codemirror') return;
     if (!containerRef.current) return;
 
     const initialDoc = activeFile?.content ?? '';
@@ -188,9 +192,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ onRunRequested, onOpenAi
       view.destroy();
       viewRef.current = null;
     };
-    // Initialize editor instance once
+    // Initialize editor instance when CodeMirror engine is active
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [settings.editorEngine]);
 
   // Sync active file switch & external edits (e.g. AI patch or Format)
   useEffect(() => {
@@ -323,9 +327,33 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ onRunRequested, onOpenAi
         )}
       </div>
 
-      {/* CodeMirror mount surface */}
+      {/* Editor mount surface (CodeMirror 6 default, optional Monaco) */}
       {activeFile ? (
-        <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
+        settings.editorEngine === 'monaco' ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                  Loading Monaco Editor...
+                </div>
+              }
+            >
+              <LazyMonacoCodeEditor
+                value={activeFile.content}
+                language={activeFile.language}
+                path={activeFile.path}
+                settings={settings}
+                onChange={(nextVal) => updateFileContent(activeFile.path, nextVal)}
+                onSaveRequested={() => void saveCurrentProject('Manual save')}
+                onRunRequested={onRunRequested}
+                onCursorChange={setCursorPos}
+                registerCommands={registerEditorCommands}
+              />
+            </Suspense>
+          </div>
+        ) : (
+          <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
+        )
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-slate-500 dark:text-[#718096]">
           <FileCode2 className="mb-3 h-10 w-10 opacity-40" />
@@ -348,6 +376,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ onRunRequested, onOpenAi
           </div>
 
           <div className="flex items-center gap-2">
+            <label htmlFor="editor-engine-select" className="sr-only">
+              Editor Engine
+            </label>
+            <select
+              id="editor-engine-select"
+              value={settings.editorEngine}
+              onChange={(e) =>
+                void updateSettings({ editorEngine: e.target.value as 'codemirror' | 'monaco' })
+              }
+              title="Switch between default CodeMirror 6 and optional Monaco editor"
+              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-800 dark:border-[#1E2D45] dark:bg-[#101D30] dark:text-[#F1F5F9]"
+            >
+              <option value="codemirror">CodeMirror 6</option>
+              <option value="monaco">Monaco</option>
+            </select>
             <label htmlFor="editor-lang-select" className="sr-only">
               Language
             </label>

@@ -1,6 +1,6 @@
 {
   "name": "CodeLab AI",
-  "description": "Production-ready online coding playground and web IDE with multi-file editing, sandboxed live preview, Python WebAssembly execution, developer tools, and server-side AI coding assistance.",
+  "description": "CodeLab AI — Build. Design. Code. Secure. Manage. Deploy. Full-stack AI website builder, visual studio, CodeMirror/Monaco IDE, Supabase database studio, quality & security scanners, and GitHub/Vercel deployment platform. Founded by Saurabh Kumar.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

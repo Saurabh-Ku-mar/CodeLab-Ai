@@ -101,6 +101,7 @@ export interface RuntimeOutputEntry {
 
 export interface EditorSettings {
   theme: 'dark' | 'light';
+  editorEngine: 'codemirror' | 'monaco';
   fontSize: number;
   tabSize: number;
   wordWrap: boolean;
@@ -113,9 +114,21 @@ export interface EditorSettings {
 
 export type AppSection =
   | 'home'
+  | 'dashboard'
   | 'playground'
+  | 'visual-builder'
+  | 'ai-builder'
   | 'projects'
   | 'templates'
+  | 'components'
+  | 'database'
+  | 'api-playground'
+  | 'seo'
+  | 'security'
+  | 'performance'
+  | 'analytics'
+  | 'deployments'
+  | 'integrations'
   | 'devtools'
   | 'docs'
   | 'settings'

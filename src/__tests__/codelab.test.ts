@@ -8,6 +8,22 @@ import { instantiateProjectFromTemplate, PROJECT_TEMPLATES } from '../lib/templa
 import { exportProjectToZip, importProjectFromZip, sanitizeZipEntryPath } from '../lib/zip';
 import { KEYBOARD_SHORTCUTS, SHORTCUT_CATEGORIES } from '../lib/shortcuts';
 import { useIdeStore } from '../store/useIdeStore';
+import {
+  DEFAULT_VISUAL_THEME,
+  createDefaultVisualDocument,
+  parseProjectToVisualDocument,
+  serializeVisualDocumentToFiles,
+} from '../lib/visualModel';
+import {
+  generateRobotsTxt,
+  generateSitemapXml,
+  scanProjectAccessibility,
+  scanProjectPerformance,
+  scanProjectSecurity,
+  scanProjectSeo,
+} from '../lib/quality/scanner';
+import { isSecretServiceRoleKey, isValidSupabaseUrl } from '../lib/supabase/client';
+import type { Project } from '../types/ide';
 
 describe('Language Registry & Detection', () => {
   it('detects all supported language extensions accurately', () => {
@@ -30,8 +46,8 @@ describe('Language Registry & Detection', () => {
 });
 
 describe('Starter Templates', () => {
-  it('includes all 11 required functional starter templates', () => {
-    expect(PROJECT_TEMPLATES.length).toBe(11);
+  it('includes all 15 functional starter templates (11 original + 4 full-stack)', () => {
+    expect(PROJECT_TEMPLATES.length).toBe(15);
     for (const tpl of PROJECT_TEMPLATES) {
       const proj = instantiateProjectFromTemplate(tpl);
       expect(proj.files.length).toBeGreaterThan(0);
@@ -91,6 +107,29 @@ describe('Web Bundler & SCSS Compiler', () => {
     expect(bundled.srcDoc).toContain('@codelab/App.tsx');
     expect(bundled.srcDoc).toContain('http://localhost:3000/vendor/react.mjs');
     expect(bundled.srcDoc).toContain('test_nonce_123');
+  });
+
+  it('injects package.json dependencies into importmap via esm.sh while preserving local React vendor', () => {
+    const reactTpl = PROJECT_TEMPLATES.find((t) => t.id === 'react-app')!;
+    const proj = instantiateProjectFromTemplate(reactTpl);
+    proj.files.push({
+      id: 'pkg_json',
+      name: 'package.json',
+      path: 'package.json',
+      language: 'json',
+      content: JSON.stringify({
+        name: 'demo',
+        dependencies: {
+          'lucide-react': '^0.546.0',
+          zod: '^3.24.0',
+        },
+      }),
+      updatedAt: Date.now(),
+    });
+    const bundled = bundleWebProject(proj, 'pkg_nonce', 'http://localhost:3000');
+    expect(bundled.srcDoc).toContain('https://esm.sh/lucide-react@^0.546.0?external=react,react-dom');
+    expect(bundled.srcDoc).toContain('https://esm.sh/zod@^3.24.0?external=react,react-dom');
+    expect(bundled.srcDoc).toContain('"react": "http://localhost:3000/vendor/react.mjs"');
   });
 });
 
@@ -165,5 +204,110 @@ describe('Keyboard Shortcuts Registry', () => {
       expect(item.keys.length).toBeGreaterThan(0);
       expect(item.action.trim().length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('Bidirectional Visual Builder Model', () => {
+  it('serializes VisualDocument to HTML/CSS and parses it back cleanly', () => {
+    const doc = createDefaultVisualDocument();
+    doc.theme = { ...DEFAULT_VISUAL_THEME, accent: '#38BDF8', radius: 16 };
+    doc.pages[0].title = 'CodeLab Launch';
+    doc.pages[0].sections[1].heading = 'Build Faster With Visual Code';
+
+    const generatedFiles = serializeVisualDocumentToFiles(doc);
+    expect(generatedFiles.some((f) => f.path === 'styles.css')).toBe(true);
+    expect(generatedFiles.some((f) => f.path === 'index.html')).toBe(true);
+
+    const mockProject: Project = {
+      id: 'vis_test',
+      name: 'Visual Test',
+      description: '',
+      templateId: 'blank-html',
+      runtimeMode: 'web',
+      folders: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      activeFilePath: 'index.html',
+      openTabs: ['index.html', 'styles.css'],
+      files: generatedFiles.map((gf, idx) => ({
+        id: `vf_${idx}`,
+        name: gf.path,
+        path: gf.path,
+        language: gf.path.endsWith('.css') ? 'css' : 'html',
+        content: gf.content,
+        updatedAt: Date.now(),
+      })),
+    };
+
+    const parsed = parseProjectToVisualDocument(mockProject);
+    expect(parsed.theme.accent).toBe('#38BDF8');
+    expect(parsed.theme.radius).toBe(16);
+    expect(parsed.pages[0].title).toBe('CodeLab Launch');
+    expect(parsed.pages[0].sections[1].heading).toBe('Build Faster With Visual Code');
+  });
+});
+
+describe('Quality, SEO, Accessibility & Security Scanners', () => {
+  it('audits SEO metadata, generates sitemap.xml & robots.txt, and flags secrets/XSS/WCAG issues', () => {
+    const files = [
+      {
+        id: '1',
+        name: 'index.html',
+        path: 'index.html',
+        language: 'html' as const,
+        content: '<html><body><img src="hero.png"><script src="https://cdn.example.com/lib.js"></script></body></html>',
+        updatedAt: Date.now(),
+      },
+      {
+        id: '2',
+        name: 'app.ts',
+        path: 'app.ts',
+        language: 'typescript' as const,
+        content: 'const k = "sb_secret_abcd123456"; el.innerHTML = userInput;',
+        updatedAt: Date.now(),
+      },
+    ];
+
+    const seo = scanProjectSeo(files);
+    expect(seo.findings.some((f) => f.id.startsWith('seo-title-'))).toBe(true);
+    expect(seo.findings.some((f) => f.id.startsWith('seo-desc-'))).toBe(true);
+
+    const sec = scanProjectSecurity(files);
+    expect(sec.some((f) => f.title.includes('Possible exposed secret'))).toBe(true);
+    expect(sec.some((f) => f.id.startsWith('sec-xss-'))).toBe(true);
+
+    const a11y = scanProjectAccessibility(files);
+    expect(a11y.some((f) => f.id.startsWith('a11y-lang-'))).toBe(true);
+    expect(a11y.some((f) => f.id.startsWith('a11y-img-'))).toBe(true);
+
+    const perf = scanProjectPerformance(files);
+    expect(perf.blockingScripts).toBe(1);
+
+    const sitemap = generateSitemapXml('https://codelab-ai-six.vercel.app/', files);
+    expect(sitemap).toContain('<loc>https://codelab-ai-six.vercel.app/</loc>');
+    const robots = generateRobotsTxt('https://codelab-ai-six.vercel.app');
+    expect(robots).toContain('Sitemap: https://codelab-ai-six.vercel.app/sitemap.xml');
+  });
+});
+
+describe('Supabase Client Security Guards', () => {
+  it('validates HTTPS URLs and rejects sb_secret_ or service_role JWT keys', () => {
+    expect(isValidSupabaseUrl('https://xyzcompany.supabase.co')).toBe(true);
+    expect(isValidSupabaseUrl('javascript:alert(1)')).toBe(false);
+
+    expect(isSecretServiceRoleKey('sb_secret_1234567890abcdef')).toBe(true);
+    expect(isSecretServiceRoleKey('sb_publishable_1234567890abcdef')).toBe(false);
+
+    const fakeServiceRoleJwt =
+      'eyJhbGciOiJIUzI1NiJ9.' +
+      btoa(JSON.stringify({ role: 'service_role' })) +
+      '.signature';
+    expect(isSecretServiceRoleKey(fakeServiceRoleJwt)).toBe(true);
+
+    const fakeAnonJwt =
+      'eyJhbGciOiJIUzI1NiJ9.' +
+      btoa(JSON.stringify({ role: 'anon' })) +
+      '.signature';
+    expect(isSecretServiceRoleKey(fakeAnonJwt)).toBe(false);
   });
 });
