@@ -39,6 +39,7 @@ import { AnalyticsView, DeploymentsView, GitHubIntegrationsView } from './compon
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { PlaygroundWorkspace } from './components/PlaygroundWorkspace';
 import { ProjectDetailsView } from './components/ProjectDetailsView';
+import { ProjectLivePreviewView } from './components/ProjectLivePreviewView';
 import { PublishedTemplatesView } from './components/PublishedTemplatesView';
 import { PerformanceStudioView, SecurityCenterView, SeoStudioView } from './components/QualityStudios';
 import { VisualBuilderView } from './components/VisualBuilderView';
@@ -47,6 +48,7 @@ import { useAdminStore } from './store/useAdminStore';
 import { useAuthStore } from './store/useAuthStore';
 import { useIdeStore } from './store/useIdeStore';
 import type { AppSection } from './types/ide';
+import type { PublishedProject } from './types/templates';
 
 const PRIMARY_NAV: Array<{ id: AppSection; label: string }> = [
   { id: 'home', label: 'Home' },
@@ -64,7 +66,11 @@ function parseLocationRoute(): { section: AppSection | null; slug: string | null
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
   if (p === '/templates') return { section: 'templates', slug: null };
   if (p.startsWith('/templates/')) {
-    const slug = decodeURIComponent(p.slice('/templates/'.length)).split('/')[0];
+    const rest = p.slice('/templates/'.length).split('/').filter(Boolean);
+    const slug = rest[0] ? decodeURIComponent(rest[0]) : '';
+    if (slug && rest[1] === 'preview') {
+      return { section: 'template-preview', slug };
+    }
     if (slug) return { section: 'template-detail', slug };
   }
   if (p === '/admin/projects' || p === '/admin') {
@@ -126,17 +132,38 @@ export default function App() {
   const refreshAdminStatus = useAdminStore((s) => s.refreshStatus);
 
   const [selectedSlug, setSelectedSlug] = useState<string | null>(() => parseLocationRoute().slug);
+  const [cachedProject, setCachedProject] = useState<PublishedProject | null>(null);
+  const [detailFocusTab, setDetailFocusTab] = useState<'split' | 'preview' | 'source'>('split');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  const navigate = (section: AppSection, slug?: string) => {
+  const navigate = (
+    section: AppSection,
+    slug?: string,
+    projectCache?: PublishedProject | null,
+    focusTab: 'split' | 'preview' | 'source' = 'split'
+  ) => {
     setActiveSection(section);
-    if (section === 'template-detail' && slug) {
+    if (projectCache !== undefined) {
+      setCachedProject(projectCache);
+    } else if (section !== 'template-detail' && section !== 'template-preview') {
+      setCachedProject(null);
+    }
+
+    if (section === 'template-preview' && slug) {
       setSelectedSlug(slug);
-      if (window.location.pathname !== `/templates/${slug}`) {
-        window.history.pushState(null, '', `/templates/${slug}`);
+      const targetPath = `/templates/${slug}/preview`;
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
+      }
+    } else if (section === 'template-detail' && slug) {
+      setSelectedSlug(slug);
+      setDetailFocusTab(focusTab);
+      const targetPath = `/templates/${slug}`;
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState(null, '', targetPath);
       }
     } else if (section === 'templates') {
       setSelectedSlug(null);
@@ -197,7 +224,7 @@ export default function App() {
             'Published HTML, CSS, JavaScript, and React projects with interactive previews and copyable source code.',
         },
       });
-    } else if (activeSection !== 'template-detail') {
+    } else if (activeSection !== 'template-detail' && activeSection !== 'template-preview') {
       applyRouteSeo({
         title: 'CodeLab AI — Build. Design. Code. Secure. Manage. Deploy.',
         description:
@@ -292,7 +319,8 @@ export default function App() {
       case 'templates':
         return (
           <PublishedTemplatesView
-            onViewProject={(slug) => navigate('template-detail', slug)}
+            onViewProject={(slug) => navigate('template-detail', slug, null, 'split')}
+            onLivePreview={(slug) => navigate('template-preview', slug, null)}
             isAdmin={adminAuthenticated}
             onOpenAdmin={() => navigate('admin-projects')}
           />
@@ -301,13 +329,30 @@ export default function App() {
         return (
           <ProjectDetailsView
             slug={selectedSlug || ''}
+            initialProject={cachedProject}
+            initialViewMode={detailFocusTab}
+            onOpenLivePreview={(proj) => navigate('template-preview', proj.slug, proj)}
+            onBackToTemplates={() => navigate('templates')}
+          />
+        );
+      case 'template-preview':
+        return (
+          <ProjectLivePreviewView
+            slug={selectedSlug || ''}
+            initialProject={cachedProject}
+            onBackToDetails={(proj) =>
+              navigate('template-detail', selectedSlug || proj?.slug || '', proj ?? null, 'split')
+            }
+            onViewSourceCode={(proj) =>
+              navigate('template-detail', selectedSlug || proj?.slug || '', proj ?? null, 'source')
+            }
             onBackToTemplates={() => navigate('templates')}
           />
         );
       case 'admin-projects':
         return (
           <AdminProjectsView
-            onViewPublicProject={(slug) => navigate('template-detail', slug)}
+            onViewPublicProject={(slug) => navigate('template-detail', slug, null, 'split')}
           />
         );
       case 'components':
@@ -417,7 +462,8 @@ export default function App() {
                   activeSection === item.id ||
                   (item.id === 'home' && activeSection === 'dashboard') ||
                   (item.id === 'ai-builder' && activeSection === 'ai') ||
-                  (item.id === 'templates' && activeSection === 'template-detail')
+                  (item.id === 'templates' &&
+                    (activeSection === 'template-detail' || activeSection === 'template-preview'))
                     ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
                     : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
                 }`}

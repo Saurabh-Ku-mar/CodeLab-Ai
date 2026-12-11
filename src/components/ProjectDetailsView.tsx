@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, ExternalLink, Eye, FolderOpen, Layers, User } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Calendar, Code2, ExternalLink, Eye, FolderOpen, Layers, Play, User } from 'lucide-react';
 import { applyRouteSeo } from '../lib/seoHead';
 import { detectLanguageFromPath } from '../lib/languages';
 import { useIdeStore } from '../store/useIdeStore';
@@ -9,21 +9,65 @@ import { SourceCodeViewer } from './SourceCodeViewer';
 
 interface ProjectDetailsViewProps {
   slug: string;
+  initialProject?: PublishedProject | null;
+  initialViewMode?: 'split' | 'preview' | 'source';
+  onOpenLivePreview: (project: PublishedProject) => void;
   onBackToTemplates: () => void;
 }
 
 export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   slug,
+  initialProject = null,
+  initialViewMode = 'split',
+  onOpenLivePreview,
   onBackToTemplates,
 }) => {
   const upsertExternalProject = useIdeStore((s) => s.upsertExternalProject);
+  const cachedMatch =
+    initialProject && initialProject.slug === slug ? initialProject : null;
 
-  const [project, setProject] = useState<PublishedProject | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [project, setProject] = useState<PublishedProject | null>(cachedMatch);
+  const [loading, setLoading] = useState(!cachedMatch);
   const [error, setError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [viewMode, setViewMode] = useState<'split' | 'preview' | 'source'>(initialViewMode);
+  const sourceSectionRef = useRef<HTMLElement | null>(null);
+  const previewSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    setViewMode(initialViewMode);
+    if (initialViewMode === 'source') {
+      window.setTimeout(() => {
+        sourceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+  }, [initialViewMode, slug]);
+
+  useEffect(() => {
+    if (cachedMatch) {
+      setProject(cachedMatch);
+      setLoading(false);
+      setError(null);
+      setImgFailed(false);
+      applyRouteSeo({
+        title: `${cachedMatch.title} — CodeLab AI Templates`,
+        description: cachedMatch.description,
+        canonicalPath: `/templates/${cachedMatch.slug}`,
+        robots: 'index, follow',
+        imageUrl: cachedMatch.thumbnailUrl || undefined,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'SoftwareSourceCode',
+          name: cachedMatch.title,
+          description: cachedMatch.description,
+          programmingLanguage: cachedMatch.technologies,
+          author: { '@type': 'Person', name: cachedMatch.authorName },
+          datePublished: cachedMatch.publishedAt || cachedMatch.createdAt,
+        },
+      });
+      return;
+    }
+
     let active = true;
     setLoading(true);
     setError(null);
@@ -72,7 +116,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, cachedMatch]);
 
   const handleOpenInIde = async () => {
     if (!project) return;
@@ -243,19 +287,42 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             </div>
           )}
 
-          {project.demoUrl && /^https?:\/\//i.test(project.demoUrl) && (
-            <div>
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onOpenLivePreview(project)}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-cyan-600 px-4 text-xs font-semibold text-white hover:bg-cyan-500 whitespace-nowrap"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>Live Preview</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode((prev) => (prev === 'preview' ? 'source' : prev));
+                window.setTimeout(() => {
+                  sourceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 40);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#1E2D45] dark:bg-[#050B16] dark:text-[#F1F5F9] dark:hover:bg-[#101D30] whitespace-nowrap"
+            >
+              <Code2 className="h-3.5 w-3.5 text-cyan-500" />
+              <span>View Source Code</span>
+            </button>
+
+            {project.demoUrl && /^https?:\/\//i.test(project.demoUrl) && (
               <a
                 href={project.demoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300 whitespace-nowrap"
               >
-                <span>Open External Live Demo</span>
+                <span>External Live Demo</span>
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Screenshot Showcase */}
@@ -280,42 +347,111 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
         </div>
       </header>
 
+      {/* Workspace Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-[#1E2D45]">
+        <div
+          role="tablist"
+          aria-label="Project workspace view"
+          className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-[#1E2D45] dark:bg-[#091426]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'split'}
+            onClick={() => setViewMode('split')}
+            className={`min-h-[34px] rounded-md px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              viewMode === 'split'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                : 'text-slate-600 dark:text-[#A8B6C8]'
+            }`}
+          >
+            Preview &amp; Code
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'preview'}
+            onClick={() => setViewMode('preview')}
+            className={`min-h-[34px] rounded-md px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              viewMode === 'preview'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                : 'text-slate-600 dark:text-[#A8B6C8]'
+            }`}
+          >
+            Interactive Preview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'source'}
+            onClick={() => setViewMode('source')}
+            className={`min-h-[34px] rounded-md px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              viewMode === 'source'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                : 'text-slate-600 dark:text-[#A8B6C8]'
+            }`}
+          >
+            Source Code (HTML / CSS / JS)
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenLivePreview(project)}
+          className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-cyan-600 hover:underline dark:text-cyan-400 whitespace-nowrap"
+        >
+          <Play className="h-3.5 w-3.5" />
+          <span>Open Dedicated Preview Page</span>
+        </button>
+      </div>
+
       {/* Interactive Live Preview */}
-      <section className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
-          Interactive Live Preview
-        </h2>
-        <SandboxedProjectPreview
-          title={project.title}
-          htmlCode={project.htmlCode}
-          cssCode={project.cssCode}
-          jsCode={project.jsCode}
-          demoUrl={project.demoUrl}
-        />
-      </section>
+      {viewMode !== 'source' && (
+        <section ref={previewSectionRef} className="space-y-3">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            Interactive Live Preview
+          </h2>
+          <SandboxedProjectPreview
+            title={project.title}
+            htmlCode={project.htmlCode}
+            cssCode={project.cssCode}
+            jsCode={project.jsCode}
+            demoUrl={project.demoUrl}
+            newTabUrl={`/preview/templates/${encodeURIComponent(project.slug)}`}
+            onViewSourceCode={() => {
+              setViewMode('source');
+              window.setTimeout(() => {
+                sourceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 40);
+            }}
+          />
+        </section>
+      )}
 
       {/* Complete Copyable Source Code */}
-      <section className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
-          Source Code
-        </h2>
-        <SourceCodeViewer
-          title={project.title}
-          slug={project.slug}
-          description={project.description}
-          htmlCode={project.htmlCode}
-          cssCode={project.cssCode}
-          jsCode={project.jsCode}
-          onOpenInIde={() => void handleOpenInIde()}
-          onCopyCode={() => {
-            void fetch(`/api/templates/${encodeURIComponent(project.slug)}/track`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ metric: 'copy' }),
-            }).catch(() => undefined);
-          }}
-        />
-      </section>
+      {viewMode !== 'preview' && (
+        <section id="source-code" ref={sourceSectionRef} className="space-y-3">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            Source Code
+          </h2>
+          <SourceCodeViewer
+            title={project.title}
+            slug={project.slug}
+            description={project.description}
+            htmlCode={project.htmlCode}
+            cssCode={project.cssCode}
+            jsCode={project.jsCode}
+            onOpenInIde={() => void handleOpenInIde()}
+            onCopyCode={() => {
+              void fetch(`/api/templates/${encodeURIComponent(project.slug)}/track`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ metric: 'copy' }),
+              }).catch(() => undefined);
+            }}
+          />
+        </section>
+      )}
     </article>
   );
 };

@@ -321,13 +321,16 @@ describe('Published Template Preview, Slug Helpers & ZIP Export', () => {
     expect(isValidSlug('a')).toBe(false);
   });
 
-  it('builds isolated srcDoc with strict CSP and nonce-verified error bridge', async () => {
-    const { buildStandaloneProjectSrcDoc } = await import('../lib/projectPreview');
+  it('builds isolated srcDoc with strict CSP, escaped closing tags, and ready/error bridge', async () => {
+    const { buildStandaloneProjectSrcDoc, buildIsolatedNewTabShellHtml } = await import(
+      '../lib/projectPreview'
+    );
     const html = buildStandaloneProjectSrcDoc({
       title: 'Demo Card',
-      htmlCode: '<div class="box">Hello</div>',
-      cssCode: '.box { color: cyan; }',
-      jsCode: 'console.log("ok");',
+      htmlCode:
+        '<link rel="stylesheet" href="./styles.css" /><div class="box">Hello</div><script src="./script.js"></script>',
+      cssCode: '.box { color: cyan; } /* </style> */',
+      jsCode: 'const tag = "</script>"; console.log(tag);',
       nonce: 'nonce_abc_999',
     });
 
@@ -336,6 +339,20 @@ describe('Published Template Preview, Slug Helpers & ZIP Export', () => {
     expect(html).toContain('nonce_abc_999');
     expect(html).toContain('<style data-codelab-css>');
     expect(html).toContain('<script data-codelab-js>');
+    expect(html).toContain('<\\/script>');
+    expect(html).toContain('<\\/style>');
+    expect(html).not.toContain('href="./styles.css"');
+    expect(html).not.toContain('src="./script.js"');
+
+    const newTabHtml = buildIsolatedNewTabShellHtml({
+      title: 'Demo Card',
+      htmlCode: '<button id="btn">Click</button>',
+      cssCode: '.btn { color: red; }',
+      jsCode: 'document.getElementById("btn").click();',
+    });
+    expect(newTabHtml).toContain('sandbox="allow-scripts allow-forms allow-modals"');
+    expect(newTabHtml).not.toContain('allow-same-origin');
+    expect(newTabHtml).toContain('noindex, nofollow');
   });
 
   it('exports template HTML, CSS, JS, and README into a downloadable ZIP', async () => {

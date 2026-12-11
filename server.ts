@@ -8,6 +8,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { redactSensitiveText, validateSafePublicUrl } from './src/lib/serverSecurity.ts';
 import { ProjectTemplatesRepository } from './src/lib/projectTemplatesRepo.ts';
+import { buildIsolatedNewTabShellHtml } from './src/lib/previewRenderer.ts';
 
 const templatesRepo = new ProjectTemplatesRepository();
 
@@ -1459,11 +1460,41 @@ if (window.opener) {
     }
   });
 
+  // Isolated New-Tab Standalone Preview Shell (published projects only; opaque null-origin iframe)
+  app.get('/preview/templates/:slug', async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+      const project = await templatesRepo.getProjectBySlug(slug, false);
+      if (!project) {
+        res
+          .status(404)
+          .type('text/html')
+          .send('<!doctype html><html><body style="font-family:system-ui;padding:32px;background:#050B16;color:#f1f5f9;"><h1>Preview Not Found</h1><p>This project is unavailable or not published.</p></body></html>');
+        return;
+      }
+      const html = buildIsolatedNewTabShellHtml({
+        title: project.title,
+        htmlCode: project.htmlCode,
+        cssCode: project.cssCode,
+        jsCode: project.jsCode,
+      });
+      res
+        .setHeader('X-Robots-Tag', 'noindex, nofollow')
+        .setHeader('Referrer-Policy', 'no-referrer')
+        .setHeader('X-Content-Type-Options', 'nosniff')
+        .setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'none';")
+        .type('text/html')
+        .send(html);
+    } catch {
+      res.status(500).type('text/plain').send('Failed to load project preview.');
+    }
+  });
+
   // Dynamic SEO Sitemap & Robots excluding /admin
   app.get('/robots.txt', (req: Request, res: Response) => {
     const baseUrl = (process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
     res.type('text/plain').send(
-      `User-agent: *\nAllow: /\nAllow: /templates\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`
+      `User-agent: *\nAllow: /\nAllow: /templates\nDisallow: /admin/\nDisallow: /preview/\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`
     );
   });
 

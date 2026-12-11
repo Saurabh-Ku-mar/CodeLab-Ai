@@ -121,6 +121,7 @@ export type AppSection =
   | 'projects'
   | 'templates'
   | 'template-detail'
+  | 'template-preview'
   | 'admin-projects'
   | 'components'
   | 'database'

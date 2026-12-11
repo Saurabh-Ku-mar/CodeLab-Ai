@@ -17,6 +17,7 @@ import {
   ImagePlus,
   Lock,
   LogOut,
+  Play,
   Plus,
   Search,
   Send,
@@ -172,11 +173,13 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
   const [showLivePreview, setShowLivePreview] = useState(true);
 
   const [saving, setSaving] = useState(false);
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void refreshStatus();
@@ -216,6 +219,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
     setTechDraft(EMPTY_FORM.technologies.join(', '));
     setTagsDraft('');
     setCodeTab('html');
+    setConfirmPublishOpen(false);
     setBanner(null);
     setMode('editor');
   };
@@ -246,6 +250,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
       setTechDraft(full.technologies.join(', '));
       setTagsDraft(full.tags.join(', '));
       setCodeTab('html');
+      setConfirmPublishOpen(false);
       setMode('editor');
     } catch (err: unknown) {
       setBanner({
@@ -312,6 +317,7 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
               : `Created draft "${payload.title}".`,
         });
       }
+      setConfirmPublishOpen(false);
       setMode('table');
       await reloadProjects();
     } catch (err: unknown) {
@@ -965,35 +971,85 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
               </div>
 
               {/* Publish Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-[#1E2D45]">
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={form.featured}
-                    onChange={(e) => setForm((prev) => ({ ...prev, featured: e.target.checked }))}
-                  />
-                  <span>Featured Project</span>
-                </label>
+              <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-[#1E2D45]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={form.featured}
+                      onChange={(e) => setForm((prev) => ({ ...prev, featured: e.target.checked }))}
+                    />
+                    <span>Featured Project</span>
+                  </label>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleSaveProject('draft')}
-                    className="min-h-[38px] rounded-lg border border-slate-200 px-3.5 font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-[#1E2D45] dark:hover:bg-[#101D30]"
-                  >
-                    Save Draft
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleSaveProject('published')}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-cyan-600 px-4 font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{saving ? 'Saving...' : 'Publish Live'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        setConfirmPublishOpen(false);
+                        void handleSaveProject('draft');
+                      }}
+                      className="min-h-[38px] rounded-lg border border-slate-200 px-3.5 font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-[#1E2D45] dark:hover:bg-[#101D30]"
+                    >
+                      Save Draft
+                    </button>
+                    {editingId && form.status === 'published' && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          setConfirmPublishOpen(false);
+                          void handleSaveProject('published');
+                        }}
+                        className="min-h-[38px] rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 font-semibold text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-50 dark:text-cyan-300"
+                      >
+                        Save Changes
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setConfirmPublishOpen(true)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-cyan-600 px-4 font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{saving ? 'Saving...' : 'Publish Live'}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {confirmPublishOpen && (
+                  <div
+                    role="region"
+                    aria-label="Confirm live publication"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-500/40 bg-cyan-500/10 p-3"
+                  >
+                    <div className="text-xs text-slate-800 dark:text-[#F1F5F9]">
+                      Confirm publishing <strong>{form.title.trim() || 'this project'}</strong> to the public{' '}
+                      <span className="font-mono">/templates</span> library?
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setConfirmPublishOpen(false)}
+                        className="min-h-[32px] rounded-md border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-white dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#091426]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleSaveProject('published')}
+                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md bg-cyan-600 px-3 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                      >
+                        <Send className="h-3 w-3" />
+                        <span>{saving ? 'Publishing...' : 'Confirm & Publish'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1018,14 +1074,30 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowLivePreview((p) => !p)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium dark:border-[#1E2D45]"
-                  >
-                    <Globe className="h-3.5 w-3.5 text-cyan-500" />
-                    <span>{showLivePreview ? 'Hide Pre-Publish Preview' : 'Preview Before Publishing'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLivePreview(true);
+                        window.setTimeout(() => {
+                          previewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }, 40);
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white hover:bg-cyan-500"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>Live Preview</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowLivePreview((p) => !p)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium dark:border-[#1E2D45]"
+                    >
+                      <Globe className="h-3.5 w-3.5 text-cyan-500" />
+                      <span>{showLivePreview ? 'Hide Preview' : 'Show Preview'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {codeTab === 'html' && (
@@ -1052,14 +1124,20 @@ export const AdminProjectsView: React.FC<AdminProjectsViewProps> = ({ onViewPubl
               </div>
 
               {showLivePreview && (
-                <SandboxedProjectPreview
-                  title={form.title || 'Admin Pre-Publish Preview'}
-                  htmlCode={form.htmlCode}
-                  cssCode={form.cssCode}
-                  jsCode={form.jsCode}
-                  demoUrl={form.demoUrl}
-                  minHeightClass="h-[360px]"
-                />
+                <div ref={previewPanelRef} className="space-y-2">
+                  <div className="text-xs text-slate-500 dark:text-[#A8B6C8]">
+                    Testing unsaved HTML, CSS, and JavaScript changes across Mobile (375px), Tablet (768px), Desktop (1440px), and Full Width before publishing.
+                  </div>
+                  <SandboxedProjectPreview
+                    title={form.title || 'Admin Pre-Publish Preview'}
+                    htmlCode={form.htmlCode}
+                    cssCode={form.cssCode}
+                    jsCode={form.jsCode}
+                    demoUrl={form.demoUrl}
+                    minHeightClass="h-[400px]"
+                    defaultDevice="responsive"
+                  />
+                </div>
               )}
             </div>
           </div>

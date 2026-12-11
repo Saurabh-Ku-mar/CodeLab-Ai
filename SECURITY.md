@@ -3,7 +3,7 @@
 CodeLab AI treats untrusted user code, imported archives, BYO credentials, external HTTP requests, and API boundaries as security-critical surfaces:
 
 1. **Preview Origin Isolation**:
-   - The preview `<iframe>` uses `sandbox="allow-scripts allow-forms allow-modals"` and omits `allow-same-origin`.
+   - The preview `<iframe>` (`src/components/PreviewPane.tsx`, `src/components/SandboxedProjectPreview.tsx`, and `/preview/templates/:slug`) uses `sandbox="allow-scripts allow-forms allow-modals"` and omits `allow-same-origin`.
    - User-authored HTML/JS runs in an opaque `null` origin and cannot access the parent IDE DOM, IndexedDB, cookies, or same-origin endpoints.
    - `postMessage` events from the preview are validated against a per-run nonce token.
 

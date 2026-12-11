@@ -47,8 +47,9 @@ Open `http://localhost:3000`.
 
 ## Project Templates Library & Admin Publisher
 
-- **`/templates`**: Browse published web projects with search, category & technology filters, sorting, pagination, quick live preview, copyable code, and access to all 15 IDE starter blueprints.
-- **`/templates/[slug]`**: Dedicated project showcase with interactive sandboxed preview (Mobile / Tablet / Desktop / Fullscreen), 3-tab syntax-highlighted CodeMirror 6 source code viewer (`HTML`, `CSS`, `JavaScript`), individual file & `.zip` downloads, and one-click `Open in IDE`.
-- **`/admin/projects`**: Protected Admin Project Publisher (hidden from public navigation) for creating, editing, duplicating, publishing/unpublishing, and deleting template projects, uploading verified `PNG`/`JPEG`/`WEBP` screenshots, and previewing before publishing.
+- **`/templates`**: Browse published web projects with search, category & technology filters, sorting, pagination, quick live preview links, copyable code, and access to all 15 IDE starter blueprints.
+- **`/templates/[slug]`**: Dedicated project showcase with interactive sandboxed preview, 3-tab syntax-highlighted CodeMirror 6 source code viewer (`HTML`, `CSS`, `JavaScript`), individual file & `.zip` downloads, and one-click `Open in IDE`.
+- **`/templates/[slug]/preview`**: Full-viewport interactive live preview workspace executing saved HTML, CSS, and JavaScript with Mobile (`375px`), Tablet (`768px`), Desktop (`1440px`), and Full-width modes, Refresh, Fullscreen, and isolated Open in New Tab (`/preview/templates/[slug]`).
+- **`/admin/projects`**: Protected Admin Project Publisher (hidden from public navigation) for creating, editing, duplicating, publishing/unpublishing, and deleting template projects, uploading verified `PNG`/`JPEG`/`WEBP` screenshots, and testing unsaved changes before publishing.
 - **Database Migration**: Run `supabase/migrations/202612080001_codelab_schema.sql` and `supabase/migrations/202612100001_project_templates_admin.sql` when connecting Supabase PostgreSQL + Storage; otherwise the server automatically persists published projects locally in `data/`.
 

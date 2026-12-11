@@ -23,12 +23,14 @@ import { SandboxedProjectPreview } from './SandboxedProjectPreview';
 
 interface PublishedTemplatesViewProps {
   onViewProject: (slug: string) => void;
+  onLivePreview?: (slug: string) => void;
   isAdmin: boolean;
   onOpenAdmin?: () => void;
 }
 
 export const PublishedTemplatesView: React.FC<PublishedTemplatesViewProps> = ({
   onViewProject,
+  onLivePreview,
   isAdmin,
   onOpenAdmin,
 }) => {
@@ -85,6 +87,10 @@ export const PublishedTemplatesView: React.FC<PublishedTemplatesViewProps> = ({
   }, [libraryMode, query, category, technology, sort, page]);
 
   const openQuickPreview = async (item: PublishedProjectSummary) => {
+    if (onLivePreview) {
+      onLivePreview(item.slug);
+      return;
+    }
     setPreviewLoading(true);
     try {
       const res = await fetch(`/api/templates/${encodeURIComponent(item.slug)}`);
