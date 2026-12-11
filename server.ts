@@ -7,6 +7,9 @@ import type { Request, Response, NextFunction } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { redactSensitiveText, validateSafePublicUrl } from './src/lib/serverSecurity.ts';
+import { ProjectTemplatesRepository } from './src/lib/projectTemplatesRepo.ts';
+
+const templatesRepo = new ProjectTemplatesRepository();
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -470,6 +473,26 @@ async function createServer(): Promise<void> {
     );
   }
 
+  // Serve verified uploaded project screenshots safely (non-executable static assets)
+  app.get('/uploads/screenshots/:fileName', (req: Request, res: Response) => {
+    const fileName = String(req.params.fileName || '');
+    if (!/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp)$/.test(fileName)) {
+      res.status(404).end();
+      return;
+    }
+    const uploadsDir = templatesRepo.getUploadsDir();
+    const resolved = path.resolve(uploadsDir, fileName);
+    if (!resolved.startsWith(uploadsDir + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(resolved);
+  });
+
+  // Allow larger JSON payload strictly for verified screenshot uploads, keep 1 MB cap elsewhere
+  app.use('/api/admin/upload-screenshot', express.json({ limit: '6mb' }));
   app.use('/api', express.json({ limit: '1mb' }));
   app.use('/api', apiRateLimiter);
 
@@ -1179,6 +1202,285 @@ if (window.opener) {
       return;
     }
     res.json({ project });
+  });
+
+  // --- Public Project Templates Library APIs ---
+  app.get('/api/templates', async (req: Request, res: Response) => {
+    try {
+      const result = await templatesRepo.queryProjects(
+        {
+          q: typeof req.query.q === 'string' ? req.query.q : undefined,
+          category: typeof req.query.category === 'string' ? req.query.category : undefined,
+          technology: typeof req.query.technology === 'string' ? req.query.technology : undefined,
+          sort:
+            req.query.sort === 'oldest' || req.query.sort === 'popular' || req.query.sort === 'latest'
+              ? req.query.sort
+              : 'latest',
+          page: req.query.page ? Number(req.query.page) : 1,
+          limit: req.query.limit ? Number(req.query.limit) : 12,
+        },
+        false
+      );
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to load published templates.'),
+      });
+    }
+  });
+
+  app.get('/api/templates/:slug', async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+      const project = await templatesRepo.getProjectBySlug(slug, false);
+      if (!project) {
+        res.status(404).json({ error: 'Published project template not found.' });
+        return;
+      }
+      res.json({ project });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to load project template.'),
+      });
+    }
+  });
+
+  app.post('/api/templates/:slug/track', async (req: Request, res: Response) => {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
+    const metric = req.body?.metric === 'copy' ? 'copy' : req.body?.metric === 'view' ? 'view' : null;
+    if (!metric) {
+      res.status(400).json({ error: 'Invalid metric type.' });
+      return;
+    }
+    try {
+      await templatesRepo.trackMetric(slug, metric);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Unable to record metric.' });
+    }
+  });
+
+  // --- Protected Admin Authorization & Project Publisher APIs ---
+  const resolveAdminCaller = async (req: Request): Promise<{ ok: boolean; label: string }> => {
+    const token = extractHeaderToken(req, 'x-admin-token');
+    if (!token) return { ok: false, label: '' };
+    const session = templatesRepo.verifySessionToken(token);
+    if (session) return { ok: true, label: session.sub };
+    return templatesRepo.verifySupabaseAdminToken(token);
+  };
+
+  const requireAdmin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const caller = await resolveAdminCaller(req);
+    if (!caller.ok) {
+      res.status(401).json({ error: 'Administrator authorization required.' });
+      return;
+    }
+    (req as Request & { adminLabel?: string }).adminLabel = caller.label;
+    next();
+  };
+
+  app.get('/api/admin/status', async (req: Request, res: Response) => {
+    const status = templatesRepo.getAdminConfigStatus();
+    const caller = await resolveAdminCaller(req);
+    res.json({
+      ...status,
+      authenticated: caller.ok,
+      adminLabel: caller.ok ? caller.label : null,
+    });
+  });
+
+  app.post('/api/admin/setup', (req: Request, res: Response) => {
+    const schema = z.object({
+      password: z.string().min(8).max(128),
+      label: z.string().trim().max(60).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Password must be at least 8 characters.' });
+      return;
+    }
+    try {
+      templatesRepo.setupFirstRunAdmin(parsed.data.password, parsed.data.label);
+      const token = templatesRepo.issueSessionToken(parsed.data.label || 'CodeLab Admin');
+      res.status(201).json({ token, adminLabel: parsed.data.label || 'CodeLab Admin' });
+    } catch (err: unknown) {
+      res.status(409).json({ error: err instanceof Error ? err.message : 'Admin setup unavailable.' });
+    }
+  });
+
+  app.post('/api/admin/login', async (req: Request, res: Response) => {
+    const schema = z.object({
+      password: z.string().min(1).max(128).optional(),
+      supabaseAccessToken: z.string().min(10).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide an administrator password or verified Supabase session.' });
+      return;
+    }
+
+    if (parsed.data.supabaseAccessToken) {
+      const check = await templatesRepo.verifySupabaseAdminToken(parsed.data.supabaseAccessToken);
+      if (!check.ok) {
+        res.status(403).json({ error: 'This account does not have administrator privileges.' });
+        return;
+      }
+      const token = templatesRepo.issueSessionToken(check.label);
+      res.json({ token, adminLabel: check.label });
+      return;
+    }
+
+    if (!parsed.data.password) {
+      res.status(400).json({ error: 'Administrator password is required.' });
+      return;
+    }
+
+    const status = templatesRepo.getAdminConfigStatus();
+    if (status.needsSetup) {
+      res.status(409).json({ error: 'Administrator password has not been claimed yet. Complete first-run setup first.' });
+      return;
+    }
+
+    const result = templatesRepo.verifyAdminPassword(parsed.data.password);
+    if (!result.ok) {
+      res.status(401).json({ error: 'Invalid administrator credentials.' });
+      return;
+    }
+
+    const token = templatesRepo.issueSessionToken(result.label);
+    res.json({ token, adminLabel: result.label });
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    const token = extractHeaderToken(req, 'x-admin-token');
+    templatesRepo.revokeSessionToken(token);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/projects', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const result = await templatesRepo.queryProjects(
+        {
+          q: typeof req.query.q === 'string' ? req.query.q : undefined,
+          category: typeof req.query.category === 'string' ? req.query.category : undefined,
+          status:
+            req.query.status === 'draft' || req.query.status === 'published' ? req.query.status : 'all',
+          sort: 'latest',
+          page: req.query.page ? Number(req.query.page) : 1,
+          limit: req.query.limit ? Number(req.query.limit) : 50,
+        },
+        true
+      );
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to list admin projects.'),
+      });
+    }
+  });
+
+  app.get('/api/admin/projects/:slug', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+      const project = await templatesRepo.getProjectBySlug(slug, true);
+      if (!project) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      res.json({ project });
+    } catch (err: unknown) {
+      res.status(500).json({ error: 'Failed to load project.' });
+    }
+  });
+
+  app.post('/api/admin/projects', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const adminLabel = (req as Request & { adminLabel?: string }).adminLabel || 'CodeLab Admin';
+      const created = await templatesRepo.createProject(req.body, adminLabel);
+      res.status(201).json({ project: created });
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to create project.'),
+      });
+    }
+  });
+
+  app.put('/api/admin/projects/:id', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const updated = await templatesRepo.updateProject(id, req.body);
+      res.json({ project: updated });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update project.';
+      res.status(msg.includes('not found') ? 404 : 400).json({ error: redactSensitiveText(msg) });
+    }
+  });
+
+  app.post('/api/admin/projects/:id/duplicate', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const duplicated = await templatesRepo.duplicateProject(id);
+      res.status(201).json({ project: duplicated });
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to duplicate project.'),
+      });
+    }
+  });
+
+  app.delete('/api/admin/projects/:id', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      await templatesRepo.deleteProject(id);
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Failed to delete project.'),
+      });
+    }
+  });
+
+  app.post('/api/admin/upload-screenshot', requireAdmin, async (req: Request, res: Response) => {
+    const schema = z.object({
+      dataUrl: z.string().min(20).max(5_500_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid PNG, JPEG, or WEBP screenshot under 3 MB.' });
+      return;
+    }
+    try {
+      const uploaded = await templatesRepo.saveScreenshot(parsed.data.dataUrl);
+      res.status(201).json(uploaded);
+    } catch (err: unknown) {
+      res.status(400).json({
+        error: redactSensitiveText(err instanceof Error ? err.message : 'Screenshot upload failed.'),
+      });
+    }
+  });
+
+  // Dynamic SEO Sitemap & Robots excluding /admin
+  app.get('/robots.txt', (req: Request, res: Response) => {
+    const baseUrl = (process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    res.type('text/plain').send(
+      `User-agent: *\nAllow: /\nAllow: /templates\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', async (req: Request, res: Response) => {
+    const baseUrl = (process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    try {
+      const published = await templatesRepo.queryProjects({ limit: 60 }, false);
+      const staticUrls = ['/', '/templates'];
+      const projectUrls = published.items.map((p) => `/templates/${p.slug}`);
+      const allUrls = [...staticUrls, ...projectUrls];
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls
+        .map((u) => `  <url>\n    <loc>${baseUrl}${u}</loc>\n  </url>`)
+        .join('\n')}\n</urlset>\n`;
+      res.type('application/xml').send(xml);
+    } catch {
+      res.status(500).type('text/plain').send('Unable to generate sitemap');
+    }
   });
 
   app.use('/api', (_req: Request, res: Response) => {

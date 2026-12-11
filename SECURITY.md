@@ -25,5 +25,12 @@ CodeLab AI treats untrusted user code, imported archives, BYO credentials, exter
    - Rejects path traversal (`..`), absolute paths, backslashes, null bytes, and binary files.
 
 6. **Server & Key Isolation (`server.ts`)**:
-   - `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `GITHUB_CLIENT_SECRET` are accessed strictly on the server and never bundled into client assets.
+   - `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GITHUB_CLIENT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, and `ADMIN_PASSCODE` are accessed strictly on the server and never bundled into client assets.
    - `/api/*` endpoints enforce sliding-window IP rate limiting, JSON payload size caps, Zod input schemas, and no arbitrary shell execution endpoint exists.
+
+7. **Admin Project Publisher & Screenshot Uploads (`src/lib/projectTemplatesRepo.ts`)**:
+   - All `/api/admin/*` mutations require a server-signed HMAC-SHA256 Bearer session token stored strictly in browser memory (never in `localStorage` or `sessionStorage`).
+   - Passcodes are hashed with `scrypt` + per-record random salt and verified with `crypto.timingSafeEqual`. First-run admin setup auto-locks once claimed or when `ADMIN_PASSCODE` is set.
+   - Screenshot uploads enforce a 3 MB size limit, verify binary `PNG`/`JPEG`/`WEBP` magic bytes on the server, sanitize storage paths, and reject disguised non-image files.
+   - Public `/api/templates` and `/sitemap.xml` queries strictly filter to `status = 'published'`, and `/admin/projects` sets `noindex, nofollow`.
+

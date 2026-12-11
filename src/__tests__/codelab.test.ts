@@ -311,3 +311,49 @@ describe('Supabase Client Security Guards', () => {
     expect(isSecretServiceRoleKey(fakeAnonJwt)).toBe(false);
   });
 });
+
+describe('Published Template Preview, Slug Helpers & ZIP Export', () => {
+  it('validates and slugifies template slugs accurately', async () => {
+    const { slugifyProjectTitle, isValidSlug } = await import('../types/templates');
+    expect(slugifyProjectTitle('Neon Glass Pricing Cards!')).toBe('neon-glass-pricing-cards');
+    expect(isValidSlug('neon-glass-pricing-cards')).toBe(true);
+    expect(isValidSlug('../bad/slug')).toBe(false);
+    expect(isValidSlug('a')).toBe(false);
+  });
+
+  it('builds isolated srcDoc with strict CSP and nonce-verified error bridge', async () => {
+    const { buildStandaloneProjectSrcDoc } = await import('../lib/projectPreview');
+    const html = buildStandaloneProjectSrcDoc({
+      title: 'Demo Card',
+      htmlCode: '<div class="box">Hello</div>',
+      cssCode: '.box { color: cyan; }',
+      jsCode: 'console.log("ok");',
+      nonce: 'nonce_abc_999',
+    });
+
+    expect(html).toContain('Content-Security-Policy');
+    expect(html).toContain("object-src 'none'; base-uri 'none'");
+    expect(html).toContain('nonce_abc_999');
+    expect(html).toContain('<style data-codelab-css>');
+    expect(html).toContain('<script data-codelab-js>');
+  });
+
+  it('exports template HTML, CSS, JS, and README into a downloadable ZIP', async () => {
+    const { exportTemplateProjectZip } = await import('../lib/projectPreview');
+    const blob = await exportTemplateProjectZip({
+      title: 'Timer Utility',
+      slug: 'timer-utility',
+      description: 'Focus timer app',
+      htmlCode: '<main>Timer</main>',
+      cssCode: 'main { display: grid; }',
+      jsCode: 'console.log("tick");',
+    });
+
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    expect(zip.file('timer-utility/index.html')).toBeTruthy();
+    expect(zip.file('timer-utility/styles.css')).toBeTruthy();
+    expect(zip.file('timer-utility/script.js')).toBeTruthy();
+    expect(zip.file('timer-utility/README.md')).toBeTruthy();
+  });
+});
+

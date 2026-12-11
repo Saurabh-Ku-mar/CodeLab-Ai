@@ -26,9 +26,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { AdminProjectsView } from './components/AdminProjectsView';
 import { AiWebsiteBuilderView } from './components/AiWebsiteBuilderView';
 import { ApiPlaygroundView } from './components/ApiPlaygroundView';
-import { DocsView, HomeView, ProjectsView, SettingsView, TemplatesView } from './components/AppViews';
+import { DocsView, HomeView, ProjectsView, SettingsView } from './components/AppViews';
 import { AuthModal } from './components/AuthModal';
 import { ComponentLibraryView } from './components/ComponentLibraryView';
 import { DatabaseStudioView } from './components/DatabaseStudioView';
@@ -37,22 +38,40 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AnalyticsView, DeploymentsView, GitHubIntegrationsView } from './components/GitHubAndDeployViews';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { PlaygroundWorkspace } from './components/PlaygroundWorkspace';
+import { ProjectDetailsView } from './components/ProjectDetailsView';
+import { PublishedTemplatesView } from './components/PublishedTemplatesView';
 import { PerformanceStudioView, SecurityCenterView, SeoStudioView } from './components/QualityStudios';
 import { VisualBuilderView } from './components/VisualBuilderView';
+import { applyRouteSeo } from './lib/seoHead';
+import { useAdminStore } from './store/useAdminStore';
 import { useAuthStore } from './store/useAuthStore';
 import { useIdeStore } from './store/useIdeStore';
 import type { AppSection } from './types/ide';
 
 const PRIMARY_NAV: Array<{ id: AppSection; label: string }> = [
-  { id: 'home', label: 'Dashboard' },
+  { id: 'home', label: 'Home' },
   { id: 'playground', label: 'Code Editor' },
   { id: 'visual-builder', label: 'Visual Builder' },
-  { id: 'ai-builder', label: 'AI Builder' },
+  { id: 'ai-builder', label: 'AI Assistant' },
   { id: 'projects', label: 'My Websites' },
-  { id: 'templates', label: 'Templates' },
+  { id: 'templates', label: 'Project Templates' },
   { id: 'database', label: 'Database' },
   { id: 'deployments', label: 'Deploy' },
 ];
+
+function parseLocationRoute(): { section: AppSection | null; slug: string | null } {
+  if (typeof window === 'undefined') return { section: null, slug: null };
+  const p = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (p === '/templates') return { section: 'templates', slug: null };
+  if (p.startsWith('/templates/')) {
+    const slug = decodeURIComponent(p.slice('/templates/'.length)).split('/')[0];
+    if (slug) return { section: 'template-detail', slug };
+  }
+  if (p === '/admin/projects' || p === '/admin') {
+    return { section: 'admin-projects', slug: null };
+  }
+  return { section: null, slug: null };
+}
 
 const ALL_STUDIOS_MENU: Array<{
   group: string;
@@ -103,16 +122,99 @@ export default function App() {
 
   const authUser = useAuthStore((s) => s.user);
   const refreshConnection = useAuthStore((s) => s.refreshConnection);
+  const adminAuthenticated = useAdminStore((s) => s.authenticated);
+  const refreshAdminStatus = useAdminStore((s) => s.refreshStatus);
 
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(() => parseLocationRoute().slug);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
+  const navigate = (section: AppSection, slug?: string) => {
+    setActiveSection(section);
+    if (section === 'template-detail' && slug) {
+      setSelectedSlug(slug);
+      if (window.location.pathname !== `/templates/${slug}`) {
+        window.history.pushState(null, '', `/templates/${slug}`);
+      }
+    } else if (section === 'templates') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/templates') {
+        window.history.pushState(null, '', '/templates');
+      }
+    } else if (section === 'admin-projects') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/admin/projects') {
+        window.history.pushState(null, '', '/admin/projects');
+      }
+    } else {
+      setSelectedSlug(null);
+      if (
+        window.location.pathname.startsWith('/templates') ||
+        window.location.pathname.startsWith('/admin')
+      ) {
+        window.history.pushState(null, '', '/');
+      }
+    }
+  };
+
   useEffect(() => {
-    void init();
+    const syncFromUrl = () => {
+      const route = parseLocationRoute();
+      if (route.section) {
+        setActiveSection(route.section);
+        setSelectedSlug(route.slug);
+      }
+    };
+    void init().then(syncFromUrl);
     void refreshConnection();
-  }, [init, refreshConnection]);
+    void refreshAdminStatus();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, [init, refreshConnection, refreshAdminStatus, setActiveSection]);
+
+  useEffect(() => {
+    if (activeSection === 'admin-projects') {
+      applyRouteSeo({
+        title: 'Admin Dashboard — CodeLab AI',
+        description: 'Protected administrator publishing dashboard for CodeLab AI.',
+        canonicalPath: '/admin/projects',
+        robots: 'noindex, nofollow',
+      });
+    } else if (activeSection === 'templates') {
+      applyRouteSeo({
+        title: 'Project Templates Library — CodeLab AI',
+        description:
+          'Browse published coding projects, inspect live sandboxed previews, and copy or download HTML, CSS, and JavaScript source code.',
+        canonicalPath: '/templates',
+        robots: 'index, follow',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: 'CodeLab AI Project Templates Library',
+          description:
+            'Published HTML, CSS, JavaScript, and React projects with interactive previews and copyable source code.',
+        },
+      });
+    } else if (activeSection !== 'template-detail') {
+      applyRouteSeo({
+        title: 'CodeLab AI — Build. Design. Code. Secure. Manage. Deploy.',
+        description:
+          'Full-stack AI website development platform with visual drag-and-drop builder, CodeMirror & Monaco IDE, sandboxed React/TS/Python execution, and project templates library.',
+        canonicalPath: '/',
+        robots: 'index, follow',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: 'CodeLab AI',
+          applicationCategory: 'DeveloperApplication',
+          operatingSystem: 'All',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+      });
+    }
+  }, [activeSection]);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -149,7 +251,7 @@ export default function App() {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < PRIMARY_NAV.length) {
           e.preventDefault();
-          setActiveSection(PRIMARY_NAV[idx].id);
+          navigate(PRIMARY_NAV[idx].id);
           setMobileMenuOpen(false);
           setStudioMenuOpen(false);
         }
@@ -158,7 +260,8 @@ export default function App() {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [settings.theme, updateSettings, setActiveSection]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.theme, updateSettings]);
 
   if (!initialized) {
     return (
@@ -167,6 +270,10 @@ export default function App() {
       </div>
     );
   }
+
+  const visiblePrimaryNav = adminAuthenticated
+    ? [...PRIMARY_NAV, { id: 'admin-projects' as AppSection, label: 'Admin Dashboard' }]
+    : PRIMARY_NAV;
 
   const renderSection = () => {
     switch (activeSection) {
@@ -183,7 +290,26 @@ export default function App() {
       case 'projects':
         return <ProjectsView />;
       case 'templates':
-        return <TemplatesView />;
+        return (
+          <PublishedTemplatesView
+            onViewProject={(slug) => navigate('template-detail', slug)}
+            isAdmin={adminAuthenticated}
+            onOpenAdmin={() => navigate('admin-projects')}
+          />
+        );
+      case 'template-detail':
+        return (
+          <ProjectDetailsView
+            slug={selectedSlug || ''}
+            onBackToTemplates={() => navigate('templates')}
+          />
+        );
+      case 'admin-projects':
+        return (
+          <AdminProjectsView
+            onViewPublicProject={(slug) => navigate('template-detail', slug)}
+          />
+        );
       case 'components':
         return <ComponentLibraryView />;
       case 'database':
@@ -220,7 +346,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveSection('home');
+                navigate('home');
                 setStudioMenuOpen(false);
               }}
               className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0 text-slate-900 dark:text-[#F1F5F9]"
@@ -254,7 +380,7 @@ export default function App() {
                                 key={item.id}
                                 type="button"
                                 onClick={() => {
-                                  setActiveSection(item.id);
+                                  navigate(item.id);
                                   setStudioMenuOpen(false);
                                 }}
                                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
@@ -279,18 +405,19 @@ export default function App() {
 
           {/* Desktop Quick Nav Links */}
           <nav className="hidden items-center gap-4 overflow-x-auto md:flex" aria-label="Primary">
-            {PRIMARY_NAV.map((item) => (
+            {visiblePrimaryNav.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  setActiveSection(item.id);
+                  navigate(item.id);
                   setStudioMenuOpen(false);
                 }}
                 className={`whitespace-nowrap shrink-0 border-b-2 py-3 text-xs font-medium transition-colors ${
                   activeSection === item.id ||
                   (item.id === 'home' && activeSection === 'dashboard') ||
-                  (item.id === 'ai-builder' && activeSection === 'ai')
+                  (item.id === 'ai-builder' && activeSection === 'ai') ||
+                  (item.id === 'templates' && activeSection === 'template-detail')
                     ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
                     : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
                 }`}
@@ -364,7 +491,7 @@ export default function App() {
                           key={item.id}
                           type="button"
                           onClick={() => {
-                            setActiveSection(item.id);
+                            navigate(item.id);
                             setMobileMenuOpen(false);
                           }}
                           className={`flex min-h-[40px] items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium ${
@@ -381,6 +508,28 @@ export default function App() {
                   </div>
                 </div>
               ))}
+              {adminAuthenticated && (
+                <div>
+                  <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+                    Administration
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate('admin-projects');
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex min-h-[40px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium ${
+                      activeSection === 'admin-projects'
+                        ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        : 'text-slate-700 dark:text-[#A8B6C8]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>Admin Dashboard</span>
+                  </button>
+                </div>
+              )}
             </div>
           </nav>
         )}

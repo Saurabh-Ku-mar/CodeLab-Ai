@@ -235,7 +235,7 @@ export const HomeView: React.FC = () => {
             onClick={() => setActiveSection('templates')}
             className="text-xs font-medium text-cyan-600 hover:underline dark:text-cyan-400"
           >
-            View all 11 templates
+            View all {PROJECT_TEMPLATES.length} templates
           </button>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

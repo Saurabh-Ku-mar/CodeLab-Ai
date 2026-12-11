@@ -120,6 +120,8 @@ export type AppSection =
   | 'ai-builder'
   | 'projects'
   | 'templates'
+  | 'template-detail'
+  | 'admin-projects'
   | 'components'
   | 'database'
   | 'api-playground'

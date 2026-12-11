@@ -14,3 +14,8 @@ All core local platform features (Visual Builder, multi-file CodeMirror/Monaco e
 | `VITE_SUPABASE_URL` | Client | Optional | Enables default Supabase Auth, Database Studio, and Cloud Sync. |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Client | Optional | Preferred public publishable key (`sb_publishable_...`) for Supabase client access. |
 | `VITE_SUPABASE_ANON_KEY` | Client | Optional | Legacy public anon key fallback for Supabase client integration (users can also connect a BYO Supabase project directly in the UI). |
+| `SUPABASE_URL` | Server only | Optional | Server-side Supabase project URL for persisting published `/templates` and screenshots in PostgreSQL & Storage. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server only | Optional | Server-side Supabase service role key (never exposed to browser) for `/api/admin/*` project publishing and Storage uploads. |
+| `ADMIN_PASSCODE` | Server only | Optional | Explicit administrator passcode for `/admin/projects`. If omitted, `/admin/projects` provides a one-time first-run password setup locked after completion. |
+| `ADMIN_EMAILS` | Server only | Optional | Comma-separated Supabase Auth email allowlist permitted to authenticate as administrator on `/admin/projects`. |
+
