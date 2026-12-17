@@ -48,6 +48,8 @@ interface IdeState {
   isRunning: boolean;
   runtimeStatus: string;
   pyodideProgress: number | null;
+  pythonExecutionMode: 'browser' | 'linux';
+  pythonSessionVars: Array<{ name: string; typeName: string; preview: string }>;
   consoleEntries: ConsoleEntry[];
   problems: ProblemEntry[];
   networkEntries: NetworkEntry[];
@@ -78,6 +80,8 @@ interface IdeState {
   init: () => Promise<void>;
   setActiveSection: (section: AppSection) => void;
   setBottomTab: (tab: BottomPanelTab) => void;
+  setPythonExecutionMode: (mode: 'browser' | 'linux') => void;
+  setPythonSessionVars: (vars: Array<{ name: string; typeName: string; preview: string }>) => void;
   registerEditorCommands: (cmds: IdeState['editorCommands']) => void;
 
   // Project Management
@@ -100,6 +104,7 @@ interface IdeState {
   renameFileOrFolder: (oldPath: string, newPath: string, isFolder: boolean) => void;
   duplicateFile: (filePath: string) => void;
   deleteFileOrFolder: (targetPath: string, isFolder: boolean) => void;
+  importFilesToActiveProject: (files: Array<{ path: string; content: string }>) => Promise<number>;
   applyFilesBatch: (files: Array<{ path: string; content: string }>, description?: string) => Promise<void>;
   upsertExternalProject: (project: Project, switchToSection?: AppSection) => Promise<void>;
 
@@ -158,6 +163,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   isRunning: false,
   runtimeStatus: 'Ready',
   pyodideProgress: null,
+  pythonExecutionMode: 'browser',
+  pythonSessionVars: [],
   consoleEntries: [],
   problems: [],
   networkEntries: [],
@@ -254,6 +261,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
 
   setActiveSection: (section) => set({ activeSection: section }),
   setBottomTab: (tab) => set({ bottomTab: tab }),
+  setPythonExecutionMode: (mode) => set({ pythonExecutionMode: mode }),
+  setPythonSessionVars: (vars) => set({ pythonSessionVars: vars }),
   registerEditorCommands: (cmds) => set({ editorCommands: cmds }),
 
   openProject: async (projectId) => {
@@ -692,6 +701,63 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       activeProject: updated,
       projects: s.projects.map((p) => (p.id === updated.id ? updated : p)),
     }));
+  },
+
+  importFilesToActiveProject: async (incomingFiles) => {
+    const proj = get().activeProject;
+    if (!proj || incomingFiles.length === 0) return 0;
+    const now = Date.now();
+    const fileMap = new Map(proj.files.map((f) => [f.path, f]));
+    const folderSet = new Set(proj.folders);
+    let addedCount = 0;
+
+    for (const item of incomingFiles) {
+      const clean = item.path.replace(/^\/+/, '').trim();
+      if (!clean || clean.includes('..')) continue;
+      const parts = clean.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        folderSet.add(parts.slice(0, i).join('/'));
+      }
+      const prev = fileMap.get(clean);
+      fileMap.set(clean, {
+        id: prev?.id || `file_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        name: parts[parts.length - 1],
+        path: clean,
+        content: item.content,
+        language: detectLanguageFromPath(clean),
+        updatedAt: now,
+      });
+      addedCount += 1;
+    }
+
+    if (addedCount === 0) return 0;
+    const updatedFiles = Array.from(fileMap.values());
+    const firstImported = incomingFiles[0]?.path.replace(/^\/+/, '').trim();
+    const activeFilePath =
+      firstImported && updatedFiles.some((f) => f.path === firstImported)
+        ? firstImported
+        : proj.activeFilePath;
+    const openTabs = activeFilePath && !proj.openTabs.includes(activeFilePath)
+      ? [...proj.openTabs, activeFilePath]
+      : proj.openTabs;
+
+    const updated: Project = {
+      ...proj,
+      files: updatedFiles,
+      folders: Array.from(folderSet).sort(),
+      openTabs,
+      activeFilePath,
+      runtimeMode: inferRuntimeMode(updatedFiles, proj.entryHtmlPath),
+      updatedAt: now,
+    };
+    await dbSaveProject(updated);
+    set((s) => ({
+      activeProject: updated,
+      projects: s.projects.map((p) => (p.id === updated.id ? updated : p)),
+      saveState: 'saved',
+      lastSavedAt: now,
+    }));
+    return addedCount;
   },
 
   applyFilesBatch: async (incomingFiles, description) => {

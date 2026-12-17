@@ -18,4 +18,6 @@ All core local platform features (Visual Builder, multi-file CodeMirror/Monaco e
 | `SUPABASE_SERVICE_ROLE_KEY` | Server only | Optional | Server-side Supabase service role key (never exposed to browser) for `/api/admin/*` project publishing and Storage uploads. |
 | `ADMIN_PASSCODE` | Server only | Optional | Explicit administrator passcode for `/admin/projects`. If omitted, `/admin/projects` provides a one-time first-run password setup locked after completion. |
 | `ADMIN_EMAILS` | Server only | Optional | Comma-separated Supabase Auth email allowlist permitted to authenticate as administrator on `/admin/projects`. |
+| `E2B_API_KEY` | Server only | Optional | Enables Mode B isolated Full Linux Sandbox Terminal (`e2b` microVMs) via `/api/sandbox/*`. Never exposed to browser. |
+| `SANDBOX_SESSION_SECRET` | Server only | Optional | HMAC-SHA256 signing secret for Linux sandbox ownership tokens across serverless instances (auto-generated ephemerally if omitted). |
 

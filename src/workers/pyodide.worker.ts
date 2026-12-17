@@ -28,6 +28,12 @@ type WorkerCommand =
       stdinLines?: string[];
     }
   | {
+      type: 'eval_repl';
+      runId: string;
+      code: string;
+      stdinLines?: string[];
+    }
+  | {
       type: 'input_response';
       runId: string;
       value: string;
@@ -78,10 +84,23 @@ async function ensurePyodide(runId: string): Promise<PyodideInstance> {
     percent: 15,
     message: 'Downloading Pyodide WebAssembly runtime...',
   });
+
   const modUrl = 'https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.mjs';
-  const pyModule = (await import(/* @vite-ignore */ modUrl)) as {
+  let pyModule: {
     loadPyodide: (config: { indexURL: string }) => Promise<PyodideInstance>;
   };
+
+  try {
+    pyModule = (await import(/* @vite-ignore */ modUrl)) as {
+      loadPyodide: (config: { indexURL: string }) => Promise<PyodideInstance>;
+    };
+  } catch (err: unknown) {
+    const offlineHint =
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? 'Offline detected and Pyodide WASM assets are not yet cached in this browser. Connect once to cache them, or switch to the Linux Sandbox Terminal when online.'
+        : `Failed to download Pyodide runtime (${err instanceof Error ? err.message : String(err)}).`;
+    throw new Error(offlineHint);
+  }
 
   self.postMessage({
     runId,
@@ -143,9 +162,11 @@ async function bootstrapPythonHelpers(py: PyodideInstance): Promise<void> {
 import ast
 import builtins
 import io
+import json
 import os
 import sys
 import traceback
+import types
 import base64
 from js import __codelab_request_input__, __codelab_emit_image__
 
@@ -160,6 +181,11 @@ async def __codelab_async_input__(prompt=''):
         sys.stdout.flush()
     val = await __codelab_request_input__(__codelab_current_run_id__, str(prompt))
     return str(val)
+
+__codelab_session_ns__ = {
+    '__name__': '__main__',
+    '__codelab_async_input__': __codelab_async_input__,
+}
 
 class _CodelabInputTransformer(ast.NodeTransformer):
     def __init__(self):
@@ -204,7 +230,6 @@ class _CodelabInputTransformer(ast.NodeTransformer):
         return node
 
 def __codelab_sync_workspace__(file_list):
-    # Remove stale user modules from sys.modules so edits to helper .py modules reload cleanly
     to_delete = []
     for mod_name, mod_obj in list(sys.modules.items()):
         mod_file = getattr(mod_obj, '__file__', None)
@@ -249,18 +274,59 @@ def __codelab_prepare_input__(queue_list):
         raise EOFError('Interactive input() inside a comprehension/lambda requires pre-queued stdin lines in the Output bar.')
     builtins.input = _sync_input
 
-def __codelab_transform_code__(source, filename):
+def __codelab_compile_in_session__(source, filename, is_repl=False):
     tree = ast.parse(source, filename=filename, mode='exec')
-    # First collect async function names before transforming calls
     collector = _CodelabInputTransformer()
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and collector._contains_input(node):
             collector.async_funcs.add(node.name)
-    if not collector._contains_input(tree):
-        return None
-    transformed = collector.visit(tree)
-    ast.fix_missing_locations(transformed)
-    return compile(transformed, filename, 'exec', flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+    has_input = collector._contains_input(tree)
+    if has_input:
+        tree = collector.visit(tree)
+        ast.fix_missing_locations(tree)
+
+    if is_repl and len(tree.body) == 1 and isinstance(tree.body[0], ast.Expr):
+        expr_tree = ast.Expression(body=tree.body[0].value)
+        ast.fix_missing_locations(expr_tree)
+        return (
+            compile(expr_tree, filename, 'eval', flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
+            True,
+        )
+
+    return (
+        compile(tree, filename, 'exec', flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
+        False,
+    )
+
+async def __codelab_execute_session__(source, filename, is_repl=False):
+    __codelab_session_ns__['__file__'] = '/workspace/' + str(filename).lstrip('/')
+    __codelab_session_ns__['__codelab_async_input__'] = __codelab_async_input__
+    code_obj, is_eval = __codelab_compile_in_session__(source, __codelab_session_ns__['__file__'], is_repl)
+    result = eval(code_obj, __codelab_session_ns__)
+    if hasattr(result, '__await__'):
+        result = await result
+    if is_eval and result is not None:
+        return repr(result)
+    return None
+
+def __codelab_inspect_session_vars__():
+    items = []
+    for k, v in __codelab_session_ns__.items():
+        if k.startswith('__') or k == '__codelab_async_input__':
+            continue
+        if isinstance(v, types.ModuleType):
+            type_name = 'module'
+            preview = getattr(v, '__name__', 'module')
+        else:
+            type_name = type(v).__name__
+            try:
+                r = repr(v)
+                preview = r if len(r) <= 72 else r[:69] + '...'
+            except Exception:
+                preview = '<object>'
+        items.append({'name': k, 'typeName': type_name, 'preview': preview})
+    return json.dumps(items[-35:])
 `);
 }
 
@@ -293,6 +359,43 @@ json.dumps([{"name": str(k), "version": str(v.version)} for k, v in pkgs.items()
     // Fallback if micropip is unavailable
   }
   return [];
+}
+
+async function readSessionVars(
+  py: PyodideInstance
+): Promise<Array<{ name: string; typeName: string; preview: string }>> {
+  try {
+    const jsonStr = await py.runPythonAsync('__codelab_inspect_session_vars__()');
+    if (typeof jsonStr === 'string') {
+      return JSON.parse(jsonStr) as Array<{ name: string; typeName: string; preview: string }>;
+    }
+  } catch {
+    // Ignore inspection failures
+  }
+  return [];
+}
+
+function formatPythonException(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const idx = raw.indexOf('Traceback (most recent call last):');
+  if (idx === -1) return raw;
+  const lines = raw.slice(idx).split('\n');
+  const filtered: string[] = [];
+  let skippingInternalFrame = false;
+  for (const line of lines) {
+    if (line.trimStart().startsWith('File "<exec>"') || line.includes('/pyodide/') || line.includes('__codelab_execute_session__')) {
+      skippingInternalFrame = true;
+      continue;
+    }
+    if (skippingInternalFrame) {
+      if (line.startsWith('  ')) {
+        continue;
+      }
+      skippingInternalFrame = false;
+    }
+    filtered.push(line);
+  }
+  return filtered.join('\n').trim() || raw;
 }
 
 self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
@@ -404,15 +507,20 @@ await micropip.install(list(__codelab_pkgs_to_install__))
     return;
   }
 
-  // Default: 'run'
-  const { code, runId, fileName, files = [], stdinLines = [] } = cmd;
+  // Handle both full script 'run' and interactive session 'eval_repl'
+  const isRepl = cmd.type === 'eval_repl';
+  const code = cmd.code;
+  const runId = cmd.runId;
+  const fileName = cmd.type === 'run' ? cmd.fileName : '<repl>';
+  const files = cmd.type === 'run' ? (cmd.files ?? []) : [];
+  const stdinLines = cmd.stdinLines ?? [];
+
   const start = performance.now();
   activeStdinQueue = [...stdinLines];
 
   try {
     const py = await ensurePyodide(runId);
 
-    // Force matplotlib Agg backend safely before user imports matplotlib
     await py.runPythonAsync(`
 import os
 os.environ.setdefault('MPLBACKEND', 'Agg')
@@ -427,6 +535,7 @@ os.environ.setdefault('MPLBACKEND', 'Agg')
     py.globals.set('__codelab_current_run_id__', runId);
     py.globals.set('__codelab_user_source__', code);
     py.globals.set('__codelab_user_filename__', fileName || 'main.py');
+    py.globals.set('__codelab_is_repl__', isRepl);
     py.globals.set('__codelab_stdin_queue__', activeStdinQueue);
 
     py.setStdout({
@@ -440,38 +549,27 @@ os.environ.setdefault('MPLBACKEND', 'Agg')
       },
     });
 
-    await py.runPythonAsync(`
-__codelab_prepare_input__(list(__codelab_stdin_queue__))
-`);
+    await py.runPythonAsync(`__codelab_prepare_input__(list(__codelab_stdin_queue__))`);
 
-    const transformedCodeObj = await py.runPythonAsync(
-      `__codelab_transform_code__(__codelab_user_source__, __codelab_user_filename__)`
+    const exprRepr = await py.runPythonAsync(
+      `await __codelab_execute_session__(__codelab_user_source__, __codelab_user_filename__, bool(__codelab_is_repl__))`
     );
 
-    if (transformedCodeObj) {
-      await py.runPythonAsync(`
-__codelab_ns__ = {'__name__': '__main__', '__file__': '/workspace/' + __codelab_user_filename__, '__codelab_async_input__': __codelab_async_input__}
-__codelab_code_obj__ = __codelab_transform_code__(__codelab_user_source__, __codelab_user_filename__)
-__codelab_coro__ = eval(__codelab_code_obj__, __codelab_ns__)
-if hasattr(__codelab_coro__, '__await__'):
-    await __codelab_coro__
-`);
-    } else {
-      const result = await py.runPythonAsync(code);
-      if (result !== undefined && result !== null) {
-        self.postMessage({ runId, type: 'stdout', text: String(result) });
-      }
+    if (typeof exprRepr === 'string' && exprRepr.length > 0) {
+      self.postMessage({ runId, type: 'stdout', text: exprRepr });
     }
 
     await py.runPythonAsync(`__codelab_flush_matplotlib__(__codelab_current_run_id__)`);
+    const vars = await readSessionVars(py);
 
     self.postMessage({
       runId,
       type: 'done',
+      vars,
       durationMs: Math.round(performance.now() - start),
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = formatPythonException(err);
     self.postMessage({
       runId,
       type: 'error',

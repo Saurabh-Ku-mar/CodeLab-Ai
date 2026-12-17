@@ -57,10 +57,11 @@ export function resetPythonSession(): void {
   store.setPendingInputPrompt(null);
   store.setPyodideProgress(null);
   store.setInstalledPythonPackages([]);
+  store.setPythonSessionVars([]);
   store.setIsRunning(false, 'Python session reset');
   store.appendOutput({
     stream: 'info',
-    text: 'Python WebAssembly session reset. Click Run to start a fresh interpreter.',
+    text: 'Python WebAssembly session reset. Variables cleared — click Run to start a fresh interpreter.',
   });
 }
 
@@ -285,6 +286,7 @@ export function runPythonInPyodide(
       caption?: string;
       durationMs?: number;
       packages?: PythonPackageInfo[];
+      vars?: Array<{ name: string; typeName: string; preview: string }>;
     };
     if (data.runId !== runId) return;
 
@@ -324,6 +326,9 @@ export function runPythonInPyodide(
       clearPyTimeout();
       activePyRunId = null;
       store.setPendingInputPrompt(null);
+      if (Array.isArray(data.vars)) {
+        store.setPythonSessionVars(data.vars);
+      }
       store.appendOutput({
         stream: 'info',
         text: `Process finished (${fileName}) in ${data.durationMs ?? 0} ms`,
@@ -362,6 +367,86 @@ export function runPythonInPyodide(
     fileName,
     files: projectFiles.map((f) => ({ path: f.path, content: f.content })),
     stdinLines,
+  });
+}
+
+export function evalPythonReplInPyodide(code: string): void {
+  const trimmed = code.trim();
+  if (!trimmed) return;
+  const store = useIdeStore.getState();
+  store.setBottomTab('output');
+  store.appendOutput({ stream: 'info', text: `>>> ${trimmed}` });
+  store.setIsRunning(true, 'Evaluating Python expression...');
+
+  const worker = getOrCreatePyWorker();
+  const runId = `py_repl_${Date.now()}`;
+  activePyRunId = runId;
+
+  clearPyTimeout();
+  activePyTimeout = setTimeout(() => {
+    if (activePyWorker === worker && activePyRunId === runId) {
+      worker.terminate();
+      activePyWorker = null;
+      activePyRunId = null;
+      store.setPendingInputPrompt(null);
+      store.appendOutput({
+        stream: 'error',
+        text: 'Python REPL evaluation timed out after 30 seconds.',
+      });
+      store.setPyodideProgress(null);
+      store.setIsRunning(false, 'Timed out');
+    }
+  }, 30_000);
+
+  worker.onmessage = (e: MessageEvent) => {
+    const data = e.data as {
+      runId: string;
+      type: string;
+      percent?: number;
+      message?: string;
+      text?: string;
+      prompt?: string;
+      dataUrl?: string;
+      caption?: string;
+      vars?: Array<{ name: string; typeName: string; preview: string }>;
+    };
+    if (data.runId !== runId) return;
+
+    if (data.type === 'progress') {
+      store.setPyodideProgress(data.percent ?? 50);
+    } else if (data.type === 'input-request') {
+      clearPyTimeout();
+      store.setPendingInputPrompt({ runId, prompt: data.prompt || 'input():' });
+    } else if (data.type === 'stdout' && data.text !== undefined) {
+      store.appendOutput({ stream: 'stdout', text: data.text });
+    } else if (data.type === 'stderr' && data.text !== undefined) {
+      store.appendOutput({ stream: 'stderr', text: data.text });
+    } else if (data.type === 'image' && data.dataUrl) {
+      store.appendOutputImage({ dataUrl: data.dataUrl, caption: data.caption });
+    } else if (data.type === 'error') {
+      clearPyTimeout();
+      activePyRunId = null;
+      store.setPendingInputPrompt(null);
+      store.appendOutput({ stream: 'error', text: data.message || 'Python error' });
+      store.setPyodideProgress(null);
+      store.setIsRunning(false, 'Error');
+    } else if (data.type === 'done') {
+      clearPyTimeout();
+      activePyRunId = null;
+      store.setPendingInputPrompt(null);
+      if (Array.isArray(data.vars)) {
+        store.setPythonSessionVars(data.vars);
+      }
+      store.setPyodideProgress(null);
+      store.setIsRunning(false, 'Ready');
+    }
+  };
+
+  worker.postMessage({
+    type: 'eval_repl',
+    runId,
+    code: trimmed,
+    stdinLines: [],
   });
 }
 

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   BarChart3,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   Code2,
   Database,
@@ -127,6 +129,11 @@ export default function App() {
   const updateSettings = useIdeStore((s) => s.updateSettings);
 
   const authUser = useAuthStore((s) => s.user);
+  const authProfile = useAuthStore((s) => s.profile);
+  const authError = useAuthStore((s) => s.error);
+  const oauthNotice = useAuthStore((s) => s.oauthNotice);
+  const clearAuthError = useAuthStore((s) => s.clearError);
+  const clearOAuthNotice = useAuthStore((s) => s.clearOAuthNotice);
   const refreshConnection = useAuthStore((s) => s.refreshConnection);
   const adminAuthenticated = useAdminStore((s) => s.authenticated);
   const refreshAdminStatus = useAdminStore((s) => s.refreshStatus);
@@ -481,9 +488,22 @@ export default function App() {
               className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
               title="Cloud Account & Supabase Sync"
             >
-              <User className="h-3.5 w-3.5 text-cyan-500" />
+              {authProfile?.avatar_url ? (
+                <img
+                  src={authProfile.avatar_url}
+                  alt={authProfile.full_name || 'Account avatar'}
+                  className="h-4 w-4 rounded-full border border-cyan-500/40 object-cover"
+                />
+              ) : (
+                <User className="h-3.5 w-3.5 text-cyan-500" />
+              )}
               <span className="hidden max-w-[110px] truncate sm:inline">
-                {authUser ? authUser.email?.split('@')[0] : 'Account'}
+                {authUser
+                  ? authProfile?.username ||
+                    authProfile?.full_name ||
+                    authUser.email?.split('@')[0] ||
+                    'Account'
+                  : 'Account'}
               </span>
             </button>
 
@@ -590,6 +610,45 @@ export default function App() {
           onClose={() => setShortcutsOpen(false)}
         />
         <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+
+        {!authModalOpen && (oauthNotice || (authError && authError.startsWith('GitHub sign-in failed:'))) && (
+          <div
+            role={authError ? 'alert' : 'status'}
+            className="fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2.5 rounded-xl border border-cyan-500/35 bg-white/95 p-3.5 text-xs shadow-2xl backdrop-blur-md dark:bg-[#091426]/95"
+          >
+            {authError ? (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                {authError ? 'Authentication Error' : 'GitHub Connected'}
+              </div>
+              <p className="mt-0.5 text-slate-600 dark:text-[#A8B6C8]">
+                {authError || oauthNotice}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="mt-1.5 font-medium text-cyan-600 hover:underline dark:text-cyan-400"
+              >
+                Open Account
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearOAuthNotice();
+                clearAuthError();
+              }}
+              aria-label="Dismiss notification"
+              className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-[#101D30]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </ErrorBoundary>
   );

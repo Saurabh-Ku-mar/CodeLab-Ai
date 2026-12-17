@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Code2,
   Download,
@@ -30,6 +31,7 @@ import { CodeEditor } from './CodeEditor';
 import { FileSidebar } from './FileSidebar';
 import { PackageManagerModal } from './PackageManagerModal';
 import { PreviewPane } from './PreviewPane';
+import { PythonLearnModal } from './PythonLearnModal';
 
 type MobileTab = 'files' | 'code' | 'preview' | 'console' | 'ai';
 
@@ -47,6 +49,8 @@ export const PlaygroundWorkspace: React.FC = () => {
   const setPreviewError = useIdeStore((s) => s.setPreviewError);
   const setProblems = useIdeStore((s) => s.setProblems);
   const setBottomTab = useIdeStore((s) => s.setBottomTab);
+  const pythonExecutionMode = useIdeStore((s) => s.pythonExecutionMode);
+  const setPythonExecutionMode = useIdeStore((s) => s.setPythonExecutionMode);
   const clearOutput = useIdeStore((s) => s.clearOutput);
   const appendOutput = useIdeStore((s) => s.appendOutput);
   const recordExecution = useIdeStore((s) => s.recordExecution);
@@ -59,7 +63,9 @@ export const PlaygroundWorkspace: React.FC = () => {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [aiInitialAction, setAiInitialAction] = useState<'explain' | 'debug-python'>('explain');
   const [showPkgModal, setShowPkgModal] = useState(false);
+  const [showLearnModal, setShowLearnModal] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('code');
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
@@ -70,6 +76,12 @@ export const PlaygroundWorkspace: React.FC = () => {
   const [previewWidthPct, setPreviewWidthPct] = useState(46);
 
   const activeFile = activeProject?.files.find((f) => f.path === activeProject.activeFilePath);
+  const isPythonContext = Boolean(
+    activeProject?.runtimeMode === 'python' ||
+      activeFile?.language === 'python' ||
+      activeFile?.language === 'bash' ||
+      activeProject?.files.some((f) => f.language === 'python')
+  );
 
   const startResizeSidebar = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -149,7 +161,14 @@ export const PlaygroundWorkspace: React.FC = () => {
     if (!activeProject) return;
     const hasHtml = activeProject.files.some((f) => f.language === 'html');
 
-    if (activeFile?.language === 'python' || (!hasHtml && activeProject.runtimeMode === 'python')) {
+    if (activeFile?.language === 'python' || (!hasHtml && activeProject.runtimeMode === 'python') || activeFile?.language === 'bash') {
+      if (pythonExecutionMode === 'linux' || activeFile?.language === 'bash') {
+        setBottomTab('linux-terminal');
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+          setMobileTab('console');
+        }
+        return;
+      }
       const pyFile =
         activeFile?.language === 'python'
           ? activeFile
@@ -220,6 +239,7 @@ export const PlaygroundWorkspace: React.FC = () => {
   }, [
     activeProject,
     activeFile,
+    pythonExecutionMode,
     setPreviewError,
     bumpPreviewNonce,
     recordExecution,
@@ -362,10 +382,47 @@ export const PlaygroundWorkspace: React.FC = () => {
 
         {/* Center/Right: Action Controls */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {isPythonContext && (
+            <div
+              className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-[#1E2D45] dark:bg-[#050B16]"
+              role="group"
+              aria-label="Python execution runtime mode"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setPythonExecutionMode('browser');
+                  setBottomTab('output');
+                }}
+                className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  pythonExecutionMode === 'browser'
+                    ? 'bg-white text-cyan-700 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
+                }`}
+              >
+                Browser Python
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPythonExecutionMode('linux');
+                  setBottomTab('linux-terminal');
+                }}
+                className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  pythonExecutionMode === 'linux'
+                    ? 'bg-white text-cyan-700 shadow-xs dark:bg-[#101D30] dark:text-cyan-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#A8B6C8] dark:hover:text-[#F1F5F9]'
+                }`}
+              >
+                Linux Terminal
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleRun}
-            className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500 md:h-8"
+            className="flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500 md:h-8"
           >
             <Play className="h-3.5 w-3.5" />
             <span>Run</span>
@@ -478,6 +535,18 @@ export const PlaygroundWorkspace: React.FC = () => {
             <span className="hidden lg:inline">Packages</span>
           </button>
 
+          {isPythonContext && (
+            <button
+              type="button"
+              onClick={() => setShowLearnModal(true)}
+              title="Open Python starter exercises, error guide, and official docs"
+              className="flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 md:h-8 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+              <span className="hidden lg:inline">Learn</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveSection('visual-builder')}
@@ -571,7 +640,13 @@ export const PlaygroundWorkspace: React.FC = () => {
           />
 
           <div className="shrink-0" style={{ height: `${bottomHeight}px` }}>
-            <BottomPanel onEvalConsole={handleEvalConsole} />
+            <BottomPanel
+              onEvalConsole={handleEvalConsole}
+              onExplainError={() => {
+                setAiInitialAction('debug-python');
+                setShowAiDrawer(true);
+              }}
+            />
           </div>
         </div>
 
@@ -593,7 +668,11 @@ export const PlaygroundWorkspace: React.FC = () => {
         {/* Optional AI Drawer */}
         {showAiDrawer && (
           <div className="w-96 shrink-0 border-l border-slate-200 dark:border-[#1E2D45]">
-            <AiAssistantPanel compact onClose={() => setShowAiDrawer(false)} />
+            <AiAssistantPanel
+              compact
+              initialAction={aiInitialAction}
+              onClose={() => setShowAiDrawer(false)}
+            />
           </div>
         )}
       </div>
@@ -607,11 +686,30 @@ export const PlaygroundWorkspace: React.FC = () => {
         {mobileTab === 'preview' && (
           <PreviewPane iframeRef={iframeRef} activeNonceRef={activeNonceRef} />
         )}
-        {mobileTab === 'console' && <BottomPanel onEvalConsole={handleEvalConsole} />}
-        {mobileTab === 'ai' && <AiAssistantPanel compact />}
+        {mobileTab === 'console' && (
+          <BottomPanel
+            onEvalConsole={handleEvalConsole}
+            onExplainError={() => {
+              setAiInitialAction('debug-python');
+              setMobileTab('ai');
+            }}
+          />
+        )}
+        {mobileTab === 'ai' && <AiAssistantPanel compact initialAction={aiInitialAction} />}
       </div>
 
       <PackageManagerModal open={showPkgModal} onClose={() => setShowPkgModal(false)} />
+      <PythonLearnModal
+        open={showLearnModal}
+        onClose={() => setShowLearnModal(false)}
+        onRunPythonCode={(filePath, code) => {
+          setPythonExecutionMode('browser');
+          runPythonInPyodide(code, filePath.split('/').pop() || filePath, activeProject.files);
+          if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            setMobileTab('console');
+          }
+        }}
+      />
     </div>
   );
 };

@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useIdeStore } from '../store/useIdeStore';
 
@@ -27,6 +28,7 @@ export const FileSidebar: React.FC = () => {
   const deleteFileOrFolder = useIdeStore((s) => s.deleteFileOrFolder);
   const saveCurrentProject = useIdeStore((s) => s.saveCurrentProject);
   const restoreSnapshot = useIdeStore((s) => s.restoreSnapshot);
+  const importFilesToActiveProject = useIdeStore((s) => s.importFilesToActiveProject);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
@@ -35,6 +37,8 @@ export const FileSidebar: React.FC = () => {
   const [renamingPath, setRenamingPath] = useState<{ path: string; isFolder: boolean } | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const uploadInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const filteredFiles = useMemo(() => {
     if (!activeProject) return [];
@@ -69,6 +73,31 @@ export const FileSidebar: React.FC = () => {
     if (!renamingPath) return;
     renameFileOrFolder(renamingPath.path, renameValue, renamingPath.isFolder);
     setRenamingPath(null);
+  };
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const imported: Array<{ path: string; content: string }> = [];
+    for (const file of Array.from(fileList).slice(0, 25)) {
+      if (file.size > 1_000_000) continue;
+      const text = await file.text();
+      if (text.includes('\0')) continue;
+      const safeName = file.name.replace(/^\/+/, '').replace(/\.\./g, '');
+      if (safeName) {
+        imported.push({ path: safeName, content: text });
+      }
+    }
+    e.target.value = '';
+
+    if (imported.length > 0) {
+      const count = await importFilesToActiveProject(imported);
+      setUploadNotice(`Added ${count} file${count === 1 ? '' : 's'}`);
+    } else {
+      setUploadNotice('Skipped binary or oversized files (>1 MB)');
+    }
+    setTimeout(() => setUploadNotice(null), 2800);
   };
 
   const rootFiles = filteredFiles.filter((f) => !f.path.includes('/'));
@@ -254,6 +283,22 @@ export const FileSidebar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => uploadInputRef.current?.click()}
+            title="Upload .py, requirements.txt, or project files"
+            className="rounded p-1.5 text-slate-600 hover:bg-slate-200 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+          >
+            <Upload className="h-3.5 w-3.5" />
+          </button>
+          <input
+            ref={uploadInputRef}
+            type="file"
+            multiple
+            accept=".py,.txt,.md,.json,.csv,.html,.css,.scss,.js,.ts,.jsx,.tsx,.yml,.yaml,.sql,.sh,.xml"
+            onChange={(e) => void handleUploadFiles(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
             onClick={() => setShowHistory((v) => !v)}
             title="Local Version History"
             className={`rounded p-1.5 transition-colors ${
@@ -266,6 +311,12 @@ export const FileSidebar: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {uploadNotice && (
+        <div className="border-b border-cyan-500/20 bg-cyan-500/10 px-3 py-1 text-[11px] text-cyan-700 dark:text-cyan-300">
+          {uploadNotice}
+        </div>
+      )}
 
       {/* File search */}
       <div className="border-b border-slate-200 p-2 dark:border-[#1E2D45]">

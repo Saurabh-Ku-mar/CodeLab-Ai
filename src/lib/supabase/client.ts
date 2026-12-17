@@ -6,17 +6,50 @@ export interface SupabaseConnectionConfig {
   source: 'env' | 'byo' | 'none';
 }
 
-// In-memory auth storage adapter (never persists access tokens in localStorage)
+const PKCE_VERIFIER_MARKER = '-code-verifier';
+const BYO_OAUTH_PENDING_KEY = 'codelab_byo_oauth_pending';
+
+// In-memory auth storage adapter (never persists access/refresh tokens in localStorage or sessionStorage).
+// Only transient PKCE challenge verifiers (*-code-verifier) use sessionStorage so OAuth redirects succeed across reloads.
 class InMemoryAuthStorage implements SupportedStorage {
   private store = new Map<string, string>();
+
+  private isEphemeralPkceKey(key: string): boolean {
+    return key.includes(PKCE_VERIFIER_MARKER);
+  }
+
   getItem(key: string): string | null {
+    if (this.isEphemeralPkceKey(key) && typeof window !== 'undefined') {
+      try {
+        const val = window.sessionStorage.getItem(key);
+        if (val !== null) return val;
+      } catch {
+        // Fall through to in-memory map
+      }
+    }
     return this.store.get(key) ?? null;
   }
+
   setItem(key: string, value: string): void {
     this.store.set(key, value);
+    if (this.isEphemeralPkceKey(key) && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(key, value);
+      } catch {
+        // Ignore storage quota / privacy mode restrictions
+      }
+    }
   }
+
   removeItem(key: string): void {
     this.store.delete(key);
+    if (this.isEphemeralPkceKey(key) && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
+    }
   }
 }
 
@@ -67,6 +100,40 @@ export function isSecretServiceRoleKey(key: string): boolean {
   return false;
 }
 
+export function stashByoConfigForOAuthRedirect(): void {
+  if (typeof window === 'undefined' || activeConfig.source !== 'byo') return;
+  try {
+    window.sessionStorage.setItem(
+      BYO_OAUTH_PENDING_KEY,
+      JSON.stringify({ url: activeConfig.url, publishableKey: activeConfig.publishableKey })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function restoreByoConfigFromOAuthRedirect(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(BYO_OAUTH_PENDING_KEY);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(BYO_OAUTH_PENDING_KEY);
+    const parsed = JSON.parse(raw) as { url?: string; publishableKey?: string };
+    if (
+      parsed?.url &&
+      parsed?.publishableKey &&
+      isValidSupabaseUrl(parsed.url) &&
+      !isSecretServiceRoleKey(parsed.publishableKey)
+    ) {
+      connectByoSupabase(parsed.url, parsed.publishableKey);
+      return true;
+    }
+  } catch {
+    // Ignore malformed stashed config
+  }
+  return false;
+}
+
 export function getSupabaseConfig(): SupabaseConnectionConfig {
   if (activeConfig.source === 'byo') return activeConfig;
   return readEnvSupabaseConfig();
@@ -80,6 +147,7 @@ export function getSupabaseClient(): SupabaseClient | null {
   activeClient = createClient(cfg.url, cfg.publishableKey, {
     auth: {
       storage: memoryStorage,
+      flowType: 'pkce',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
@@ -106,6 +174,7 @@ export function connectByoSupabase(url: string, publishableKey: string): Supabas
   activeClient = createClient(cleanUrl, cleanKey, {
     auth: {
       storage: memoryStorage,
+      flowType: 'pkce',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
@@ -118,4 +187,11 @@ export function connectByoSupabase(url: string, publishableKey: string): Supabas
 export function disconnectByoSupabase(): void {
   activeClient = null;
   activeConfig = readEnvSupabaseConfig();
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(BYO_OAUTH_PENDING_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 }

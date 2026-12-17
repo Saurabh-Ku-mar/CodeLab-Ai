@@ -111,6 +111,24 @@ export interface PythonPackageInfo {
   version: string;
 }
 
+export type PythonExecutionMode = 'browser' | 'linux';
+
+export interface PythonSessionVar {
+  name: string;
+  typeName: string;
+  preview: string;
+}
+
+export interface LinuxSandboxSession {
+  id: string;
+  label: string;
+  status: 'connecting' | 'connected' | 'disconnected' | 'error';
+  sandboxIdMasked?: string;
+  createdAt: number;
+  expiresAt?: number;
+  lastError?: string | null;
+}
+
 export interface PendingPythonInput {
   runId: string;
   prompt: string;
@@ -120,7 +138,7 @@ export interface ExecutionHistoryEntry {
   id: string;
   projectId: string;
   filePath: string;
-  runtime: 'python' | 'javascript' | 'typescript' | 'web' | 'markdown';
+  runtime: 'python' | 'python-linux' | 'javascript' | 'typescript' | 'web' | 'markdown';
   status: 'success' | 'error' | 'timeout' | 'stopped';
   durationMs: number;
   timestamp: number;
@@ -165,7 +183,7 @@ export type AppSection =
   | 'settings'
   | 'ai';
 
-export type BottomPanelTab = 'console' | 'problems' | 'output' | 'network' | 'history';
+export type BottomPanelTab = 'console' | 'problems' | 'output' | 'linux-terminal' | 'network' | 'history';
 
 export interface ViewportPreset {
   id: string;

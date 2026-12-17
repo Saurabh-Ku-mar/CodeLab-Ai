@@ -72,10 +72,15 @@ interface AiAssistResult {
 
 interface AiAssistantPanelProps {
   compact?: boolean;
+  initialAction?: AiActionId;
   onClose?: () => void;
 }
 
-export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = false, onClose }) => {
+export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
+  compact = false,
+  initialAction,
+  onClose,
+}) => {
   const activeProject = useIdeStore((s) => s.activeProject);
   const consoleEntries = useIdeStore((s) => s.consoleEntries);
   const outputEntries = useIdeStore((s) => s.outputEntries);
@@ -87,15 +92,25 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
   const activeFile = activeProject?.files.find((f) => f.path === activeProject.activeFilePath);
 
   const [status, setStatus] = useState<AiStatusResponse | null>(null);
-  const [action, setAction] = useState<AiActionId>('explain');
+  const [action, setAction] = useState<AiActionId>(initialAction || 'explain');
   const [targetLanguage, setTargetLanguage] = useState<string>('Python');
-  const [prompt, setPrompt] = useState('Explain how this code works and highlight key logic.');
+  const [prompt, setPrompt] = useState(() => {
+    const found = initialAction ? AI_ACTIONS.find((a) => a.id === initialAction) : null;
+    return found ? found.defaultPrompt : 'Explain how this code works and highlight key logic.';
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AiAssistResult | null>(null);
   const [applied, setApplied] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showDiff, setShowDiff] = useState(true);
+
+  useEffect(() => {
+    if (!initialAction) return;
+    setAction(initialAction);
+    const meta = AI_ACTIONS.find((a) => a.id === initialAction);
+    if (meta) setPrompt(meta.defaultPrompt);
+  }, [initialAction]);
 
   useEffect(() => {
     let active = true;

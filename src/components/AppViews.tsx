@@ -447,7 +447,7 @@ export const ProjectsView: React.FC = () => {
               <h2 className="text-sm font-semibold">Optional Supabase Cloud Sync</h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-[#A8B6C8]">
                 {supabaseConfigured && authUser
-                  ? `Signed in as ${authUser.email}. Push local projects or pull cloud snapshots below.`
+                  ? `Signed in as ${authUser.email || (authUser.user_metadata?.user_name ? `@${String(authUser.user_metadata.user_name)}` : 'GitHub User')}. Push local projects or pull cloud snapshots below.`
                   : supabaseConfigured
                     ? 'Supabase project connected. Sign in from the top-right Account button to sync projects across devices.'
                     : 'Cloud sync is optional and works with your own Supabase project URL + publishable key. Local IndexedDB persistence and ZIP export work offline with zero configuration.'}

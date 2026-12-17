@@ -205,7 +205,7 @@ export const LANGUAGE_REGISTRY: Record<SupportedLanguage, LanguageMeta> = {
     executable: false,
     formattable: false,
     runtimeDescription:
-      'Syntax highlighting & editing active. Unrestricted shell execution is intentionally disabled for security.',
+      'Syntax highlighting & editing active. Execute safely inside the isolated Linux Terminal (E2B microVM) when E2B_API_KEY is configured; unrestricted host shell is disabled.',
   },
   plaintext: {
     id: 'plaintext',

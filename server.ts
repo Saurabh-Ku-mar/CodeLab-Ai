@@ -9,6 +9,14 @@ import { z } from 'zod';
 import { redactSensitiveText, validateSafePublicUrl } from './src/lib/serverSecurity.ts';
 import { ProjectTemplatesRepository } from './src/lib/projectTemplatesRepo.ts';
 import { buildIsolatedNewTabShellHtml } from './src/lib/previewRenderer.ts';
+import {
+  getSandboxStatusInfo,
+  isSafeWorkspacePath,
+  resolveSandboxOwnerKey,
+  sandboxRegistry,
+  verifySandboxToken,
+  type SandboxTokenPayload,
+} from './src/lib/sandboxManager.ts';
 
 const templatesRepo = new ProjectTemplatesRepository();
 
@@ -1535,6 +1543,267 @@ if (window.opener) {
     }
   });
 
+  // --- Isolated Linux Sandbox Terminal Endpoints (E2B microVMs) ---
+  const sandboxCreateBuckets = new Map<string, number[]>();
+  const sandboxCreateLimiter = (req: Request, res: Response, next: NextFunction): void => {
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (sandboxCreateBuckets.get(ip) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 10) {
+      res.status(429).json({
+        error: 'Too many sandbox creation requests. Please wait a minute before starting another sandbox.',
+      });
+      return;
+    }
+    recent.push(now);
+    sandboxCreateBuckets.set(ip, recent);
+    next();
+  };
+
+  const requireSandboxOwner = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    const token = extractHeaderToken(req, 'x-sandbox-token');
+    const payload = verifySandboxToken(token);
+    const sid = String(req.params.id || '').trim();
+    if (!payload || !sid || payload.sid !== sid) {
+      res.status(401).json({ error: 'Valid sandbox session token required.' });
+      return;
+    }
+
+    const owner = await resolveSandboxOwnerKey({
+      supabaseAccessToken: extractHeaderToken(req, 'x-supabase-token'),
+      clientSessionId:
+        typeof req.headers['x-sandbox-client-id'] === 'string'
+          ? req.headers['x-sandbox-client-id']
+          : null,
+    });
+    if (!owner || owner.ownerKey !== payload.ownerKey) {
+      res.status(403).json({ error: 'Sandbox session does not belong to the active caller.' });
+      return;
+    }
+
+    (req as Request & { sandboxPayload?: SandboxTokenPayload }).sandboxPayload = payload;
+    next();
+  };
+
+  const SandboxFileSchema = z.object({
+    path: z.string().trim().min(1).max(240),
+    content: z.string().max(400_000),
+  });
+
+  app.get('/api/sandbox/status', (_req: Request, res: Response) => {
+    res.json(getSandboxStatusInfo());
+  });
+
+  app.post('/api/sandbox/sessions', sandboxCreateLimiter, async (req: Request, res: Response) => {
+    const schema = z.object({
+      label: z.string().trim().max(40).optional(),
+      cols: z.number().int().min(40).max(240).optional(),
+      rows: z.number().int().min(12).max(80).optional(),
+      files: z.array(SandboxFileSchema).max(80).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sandbox session request.' });
+      return;
+    }
+
+    const files = parsed.data.files ?? [];
+    if (files.some((f) => !isSafeWorkspacePath(f.path))) {
+      res.status(400).json({ error: 'Unsafe relative file path detected in workspace sync payload.' });
+      return;
+    }
+
+    const owner = await resolveSandboxOwnerKey({
+      supabaseAccessToken: extractHeaderToken(req, 'x-supabase-token'),
+      clientSessionId:
+        typeof req.headers['x-sandbox-client-id'] === 'string'
+          ? req.headers['x-sandbox-client-id']
+          : null,
+    });
+    if (!owner) {
+      res.status(401).json({
+        error: 'Caller session identity required (sign in or supply valid x-sandbox-client-id header).',
+      });
+      return;
+    }
+
+    try {
+      const session = await sandboxRegistry.createSession({
+        ownerKey: owner.ownerKey,
+        label: parsed.data.label,
+        cols: parsed.data.cols,
+        rows: parsed.data.rows,
+        files,
+      });
+      res.status(201).json(session);
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.get('/api/sandbox/sessions/:id/stream', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const cols = Number(req.query.cols) || 100;
+    const rows = Number(req.query.rows) || 26;
+    try {
+      const detach = await sandboxRegistry.attachStream(payload, res, cols, rows);
+      req.on('close', () => {
+        detach();
+      });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      if (!res.headersSent) {
+        res.status(formatted.status).json({ error: formatted.message });
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/input', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      data: z.string().min(1).max(16_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Input data must be between 1 and 16,000 characters.' });
+      return;
+    }
+    try {
+      await sandboxRegistry.sendPtyInput(payload, parsed.data.data);
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/resize', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      cols: z.number().int().min(40).max(240),
+      rows: z.number().int().min(12).max(80),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid terminal dimensions.' });
+      return;
+    }
+    try {
+      await sandboxRegistry.resizePty(payload, parsed.data.cols, parsed.data.rows);
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/exec', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      command: z.string().trim().min(1).max(2000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Command string is required (max 2,000 chars).' });
+      return;
+    }
+    try {
+      const result = await sandboxRegistry.runCommand(payload, parsed.data.command);
+      res.json(result);
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/sync', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      files: z.array(SandboxFileSchema).min(1).max(80),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide 1 to 80 files to sync.' });
+      return;
+    }
+    if (parsed.data.files.some((f) => !isSafeWorkspacePath(f.path))) {
+      res.status(400).json({ error: 'Unsafe file path rejected by sandbox path confinement.' });
+      return;
+    }
+    try {
+      const synced = await sandboxRegistry.syncFiles(payload, parsed.data.files);
+      res.json({ synced });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/pull', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      paths: z.array(z.string().trim().min(1).max(240)).min(1).max(30),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide 1 to 30 relative file paths to read.' });
+      return;
+    }
+    if (parsed.data.paths.some((p) => !isSafeWorkspacePath(p))) {
+      res.status(400).json({ error: 'Unsafe file path rejected.' });
+      return;
+    }
+    try {
+      const files = await sandboxRegistry.readWorkspaceFiles(payload, parsed.data.paths);
+      res.json({ files });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/sandbox/sessions/:id/restart', sandboxCreateLimiter, requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    const schema = z.object({
+      files: z.array(SandboxFileSchema).max(80).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid restart payload.' });
+      return;
+    }
+    const files = parsed.data.files ?? [];
+    if (files.some((f) => !isSafeWorkspacePath(f.path))) {
+      res.status(400).json({ error: 'Unsafe file path rejected.' });
+      return;
+    }
+    try {
+      const nextSession = await sandboxRegistry.interruptOrRestart(payload, files);
+      res.status(201).json(nextSession);
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.delete('/api/sandbox/sessions/:id', requireSandboxOwner, async (req: Request, res: Response) => {
+    const payload = (req as Request & { sandboxPayload: SandboxTokenPayload }).sandboxPayload;
+    try {
+      await sandboxRegistry.killSession(payload);
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      const formatted = sandboxRegistry.formatSandboxError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
@@ -1565,7 +1834,7 @@ async function startStandaloneServer(): Promise<void> {
   });
 }
 
-if (process.env.VERCEL !== '1') {
+if (process.env.VERCEL !== '1' && !process.env.VITEST) {
   startStandaloneServer().catch((err) => {
     console.error('Failed to start CodeLab AI server:', err);
     process.exit(1);

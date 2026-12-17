@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  Database,
   Download,
   Globe,
   History,
@@ -12,18 +13,25 @@ import {
   Keyboard,
   RotateCcw,
   Send,
+  Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react';
 import { copyToClipboard } from '../lib/clipboard';
-import { resetPythonSession, submitPythonInput } from '../lib/runtimes/workerRunners';
+import {
+  evalPythonReplInPyodide,
+  resetPythonSession,
+  submitPythonInput,
+} from '../lib/runtimes/workerRunners';
 import { useIdeStore } from '../store/useIdeStore';
+import { LinuxTerminalPanel } from './LinuxTerminalPanel';
 
 interface BottomPanelProps {
   onEvalConsole?: (code: string) => void;
+  onExplainError?: () => void;
 }
 
-export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
+export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole, onExplainError }) => {
   const activeProject = useIdeStore((s) => s.activeProject);
   const bottomTab = useIdeStore((s) => s.bottomTab);
   const setBottomTab = useIdeStore((s) => s.setBottomTab);
@@ -41,18 +49,24 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
   const executionHistory = useIdeStore((s) => s.executionHistory);
   const clearExecutionHistory = useIdeStore((s) => s.clearExecutionHistory);
   const pyodideProgress = useIdeStore((s) => s.pyodideProgress);
+  const pythonSessionVars = useIdeStore((s) => s.pythonSessionVars);
   const setActiveFile = useIdeStore((s) => s.setActiveFile);
 
   const [replInput, setReplInput] = useState('');
+  const [pyReplInput, setPyReplInput] = useState('');
   const [liveInputVal, setLiveInputVal] = useState('');
   const [showStdinDrawer, setShowStdinDrawer] = useState(false);
+  const [showVarsDrawer, setShowVarsDrawer] = useState(false);
   const [copiedOutput, setCopiedOutput] = useState(false);
   const outputEndRef = useRef<HTMLDivElement | null>(null);
   const promptInputRef = useRef<HTMLInputElement | null>(null);
 
   const hasPythonContext = Boolean(
     activeProject?.runtimeMode === 'python' ||
-      activeProject?.files.some((f) => f.language === 'python')
+      activeProject?.files.some((f) => f.language === 'python' || f.language === 'bash')
+  );
+  const hasOutputErrors = outputEntries.some(
+    (entry) => entry.stream === 'error' || entry.stream === 'stderr'
   );
 
   useEffect(() => {
@@ -82,6 +96,14 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
     if (!pendingInputPrompt) return;
     submitPythonInput(liveInputVal);
     setLiveInputVal('');
+  };
+
+  const handlePyReplSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const expr = pyReplInput.trim();
+    if (!expr) return;
+    evalPythonReplInPyodide(expr);
+    setPyReplInput('');
   };
 
   const handleCopyOutput = async () => {
@@ -155,6 +177,19 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
 
           <button
             type="button"
+            onClick={() => setBottomTab('linux-terminal')}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+              bottomTab === 'linux-terminal'
+                ? 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]'
+            }`}
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            <span>Linux Terminal</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setBottomTab('network')}
             className={`flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               bottomTab === 'network'
@@ -189,11 +224,35 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
         <div className="flex shrink-0 items-center gap-1">
           {bottomTab === 'output' && hasPythonContext && (
             <>
+              {hasOutputErrors && onExplainError && (
+                <button
+                  type="button"
+                  onClick={onExplainError}
+                  title="Ask AI to explain this Python error simply and propose a fix"
+                  className="flex items-center gap-1 whitespace-nowrap rounded bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-500/25 dark:text-rose-300"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span className="hidden sm:inline">Explain Error</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowVarsDrawer((v) => !v)}
+                title="Inspect variables stored in persistent Python session"
+                className={`flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${
+                  showVarsDrawer
+                    ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]'
+                }`}
+              >
+                <Database className="h-3 w-3" />
+                <span className="hidden sm:inline">Vars ({pythonSessionVars.length})</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowStdinDrawer((v) => !v)}
                 title="Configure pre-queued stdin lines for Python input()"
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+                className={`flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${
                   showStdinDrawer || stdinQueue.trim()
                     ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]'
@@ -206,7 +265,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
                 type="button"
                 onClick={resetPythonSession}
                 title="Reset Python WebAssembly interpreter session"
-                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+                className="flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span className="hidden sm:inline">Reset Python</span>
@@ -223,19 +282,21 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
               {copiedOutput ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              if (bottomTab === 'console') clearConsole();
-              else if (bottomTab === 'output') clearOutput();
-              else if (bottomTab === 'network') clearNetwork();
-              else if (bottomTab === 'history') clearExecutionHistory();
-            }}
-            title="Clear current panel"
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {bottomTab !== 'linux-terminal' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (bottomTab === 'console') clearConsole();
+                else if (bottomTab === 'output') clearOutput();
+                else if (bottomTab === 'network') clearNetwork();
+                else if (bottomTab === 'history') clearExecutionHistory();
+              }}
+              title="Clear current panel"
+              className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -252,6 +313,33 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
               style={{ width: `${pyodideProgress}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {/* Optional Session Variable Inspector */}
+      {bottomTab === 'output' && showVarsDrawer && (
+        <div className="max-h-28 overflow-y-auto border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-[#1E2D45] dark:bg-[#050B16]">
+          {pythonSessionVars.length === 0 ? (
+            <span className="text-slate-500 dark:text-[#718096]">
+              No active Python session variables yet. Run a Python script or REPL command below.
+            </span>
+          ) : (
+            <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+              {pythonSessionVars.map((v) => (
+                <div
+                  key={v.name}
+                  className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 font-mono dark:border-[#1E2D45] dark:bg-[#091426]"
+                >
+                  <span className="truncate font-semibold text-cyan-700 dark:text-cyan-300">
+                    {v.name}
+                  </span>
+                  <span className="truncate text-slate-500 dark:text-[#A8B6C8]" title={v.preview}>
+                    {v.typeName}: {v.preview}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -415,7 +503,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
               )}
             </div>
 
-            {pendingInputPrompt && (
+            {pendingInputPrompt ? (
               <form
                 onSubmit={handleLiveInputSubmit}
                 className="flex items-center gap-2 border-t border-amber-500/40 bg-amber-500/10 px-3 py-2"
@@ -439,7 +527,28 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({ onEvalConsole }) => {
                   <span>Send</span>
                 </button>
               </form>
-            )}
+            ) : hasPythonContext ? (
+              <form
+                onSubmit={handlePyReplSubmit}
+                className="flex items-center border-t border-slate-200 px-2.5 py-1.5 dark:border-[#1E2D45]"
+              >
+                <span className="mr-2 font-semibold text-cyan-600 dark:text-cyan-400">&gt;&gt;&gt;</span>
+                <input
+                  value={pyReplInput}
+                  onChange={(e) => setPyReplInput(e.target.value)}
+                  placeholder="Evaluate Python expression in persistent session (e.g. x, len(items), dir())..."
+                  aria-label="Python interactive REPL input"
+                  className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-[#F1F5F9] dark:placeholder:text-[#718096]"
+                />
+              </form>
+            ) : null}
+          </div>
+        )}
+
+        {/* Keep LinuxTerminalPanel mounted when opened/Python project so active PTY & SSE output survive tab switches */}
+        {(bottomTab === 'linux-terminal' || hasPythonContext) && (
+          <div className={bottomTab === 'linux-terminal' ? 'h-full' : 'hidden'}>
+            <LinuxTerminalPanel />
           </div>
         )}
 
