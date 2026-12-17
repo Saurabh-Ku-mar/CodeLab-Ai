@@ -179,10 +179,13 @@ export const ComponentLibraryView: React.FC = () => {
       : COMPONENT_LIBRARY.filter((c) => c.category === category);
 
   const handleCopy = async (item: UiComponentSnippet) => {
+    const { copyToClipboard } = await import('../lib/clipboard');
     const code = format === 'html' ? item.html : item.tsx;
-    await navigator.clipboard.writeText(code);
-    setCopiedId(item.id);
-    setTimeout(() => setCopiedId(null), 1500);
+    const ok = await copyToClipboard(code);
+    if (ok) {
+      setCopiedId(item.id);
+      setTimeout(() => setCopiedId(null), 1500);
+    }
   };
 
   const handleInsertIntoProject = (item: UiComponentSnippet) => {

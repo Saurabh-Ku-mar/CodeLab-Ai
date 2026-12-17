@@ -17,6 +17,7 @@ import {
   Undo2,
   Wand2,
 } from 'lucide-react';
+import { copyToClipboard } from '../lib/clipboard';
 import { analyzeProjectProblems } from '../lib/diagnostics';
 import { formatCode } from '../lib/formatter';
 import { LANGUAGE_REGISTRY } from '../lib/languages';
@@ -48,10 +49,12 @@ export const PlaygroundWorkspace: React.FC = () => {
   const setBottomTab = useIdeStore((s) => s.setBottomTab);
   const clearOutput = useIdeStore((s) => s.clearOutput);
   const appendOutput = useIdeStore((s) => s.appendOutput);
+  const recordExecution = useIdeStore((s) => s.recordExecution);
   const setActiveSection = useIdeStore((s) => s.setActiveSection);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const activeNonceRef = useRef<string>('');
+  const workspaceRowRef = useRef<HTMLDivElement | null>(null);
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -61,7 +64,63 @@ export const PlaygroundWorkspace: React.FC = () => {
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
 
+  // Resizable desktop panel dimensions
+  const [sidebarWidth, setSidebarWidth] = useState(240);
+  const [bottomHeight, setBottomHeight] = useState(224);
+  const [previewWidthPct, setPreviewWidthPct] = useState(46);
+
   const activeFile = activeProject?.files.find((f) => f.path === activeProject.activeFilePath);
+
+  const startResizeSidebar = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(400, Math.max(180, startWidth + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startResizeBottom = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = bottomHeight;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(480, Math.max(140, startH - (ev.clientY - startY)));
+      setBottomHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startResizePreview = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const rowEl = workspaceRowRef.current;
+    if (!rowEl) return;
+    const rect = rowEl.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const rightOffset = rect.right - ev.clientX - (showAiDrawer ? 384 : 0);
+      const available = Math.max(300, rect.width - sidebarWidth - (showAiDrawer ? 384 : 0));
+      const pct = Math.min(72, Math.max(25, (rightOffset / available) * 100));
+      setPreviewWidthPct(Math.round(pct));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   // Live diagnostics check
   useEffect(() => {
@@ -96,7 +155,10 @@ export const PlaygroundWorkspace: React.FC = () => {
           ? activeFile
           : activeProject.files.find((f) => f.language === 'python');
       if (pyFile) {
-        runPythonInPyodide(pyFile.content, pyFile.name);
+        runPythonInPyodide(pyFile.content, pyFile.name, activeProject.files);
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+          setMobileTab('console');
+        }
       }
       return;
     }
@@ -104,6 +166,14 @@ export const PlaygroundWorkspace: React.FC = () => {
     if (hasHtml) {
       setPreviewError(null);
       bumpPreviewNonce();
+      recordExecution({
+        projectId: activeProject.id,
+        filePath: activeProject.entryHtmlPath || 'index.html',
+        runtime: 'web',
+        status: 'success',
+        durationMs: 0,
+        outputPreview: 'Sandboxed HTML/CSS/JS preview refreshed',
+      });
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setMobileTab('preview');
       }
@@ -112,11 +182,25 @@ export const PlaygroundWorkspace: React.FC = () => {
 
     if (activeFile && (activeFile.language === 'javascript' || activeFile.language === 'typescript')) {
       runJsInWorker(activeFile.content, activeFile.language === 'typescript', activeFile.name);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setMobileTab('console');
+      }
       return;
     }
 
     if (activeFile?.language === 'markdown') {
       bumpPreviewNonce();
+      recordExecution({
+        projectId: activeProject.id,
+        filePath: activeFile.path,
+        runtime: 'markdown',
+        status: 'success',
+        durationMs: 0,
+        outputPreview: 'Rendered sanitized Markdown preview',
+      });
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setMobileTab('preview');
+      }
       return;
     }
 
@@ -130,11 +214,15 @@ export const PlaygroundWorkspace: React.FC = () => {
         : 'No executable runtime found for the current file.',
     });
     setBottomTab('output');
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setMobileTab('console');
+    }
   }, [
     activeProject,
     activeFile,
     setPreviewError,
     bumpPreviewNonce,
+    recordExecution,
     clearOutput,
     appendOutput,
     setBottomTab,
@@ -144,7 +232,8 @@ export const PlaygroundWorkspace: React.FC = () => {
     stopAllWorkers();
     setPreviewError(null);
     if (iframeRef.current) {
-      iframeRef.current.srcdoc = '<!DOCTYPE html><html><body style="background:#050B16;color:#94A3B8;font-family:system-ui;padding:24px;">Preview stopped. Click Run to reload.</body></html>';
+      iframeRef.current.srcdoc =
+        '<!DOCTYPE html><html><body style="background:#050B16;color:#94A3B8;font-family:system-ui;padding:24px;">Preview stopped. Click Run to reload.</body></html>';
     }
   };
 
@@ -181,13 +270,13 @@ export const PlaygroundWorkspace: React.FC = () => {
         setShareMessage(data.error || 'Could not create share link.');
       } else {
         const fullUrl = `${window.location.origin}${data.urlPath}`;
-        await navigator.clipboard.writeText(fullUrl);
-        setShareMessage('Share link copied to clipboard');
+        const ok = await copyToClipboard(fullUrl);
+        setShareMessage(ok ? 'Share link copied to clipboard' : fullUrl);
       }
     } catch {
       setShareMessage('Failed to create share snapshot.');
     }
-    setTimeout(() => setShareMessage(null), 3000);
+    setTimeout(() => setShareMessage(null), 3500);
   };
 
   const handleDownloadZip = async () => {
@@ -199,15 +288,24 @@ export const PlaygroundWorkspace: React.FC = () => {
   };
 
   const handleEvalConsole = (code: string) => {
-    if (!iframeRef.current?.contentWindow) return;
-    iframeRef.current.contentWindow.postMessage(
-      {
-        channel: 'codelab-preview',
-        nonce: activeNonceRef.current,
-        type: 'eval',
-        code,
-      },
-      '*'
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        {
+          channel: 'codelab-preview',
+          nonce: activeNonceRef.current,
+          type: 'eval',
+          code,
+        },
+        '*'
+      );
+      return;
+    }
+
+    // Fallback: evaluate REPL expression in isolated JS Web Worker when no HTML preview is active
+    runJsInWorker(
+      `try { const __res = eval(${JSON.stringify(code)}); if (__res !== undefined) console.log(__res); } catch (e) { console.error(e); }`,
+      false,
+      'repl.js'
     );
   };
 
@@ -220,7 +318,7 @@ export const PlaygroundWorkspace: React.FC = () => {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50 dark:bg-[#050B16]">
+    <div className="flex h-full min-h-0 flex-col overflow-x-hidden bg-slate-50 dark:bg-[#050B16]">
       {/* Workspace Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-[#1E2D45] dark:bg-[#091426]">
         {/* Left: Project Name & Save State */}
@@ -267,7 +365,7 @@ export const PlaygroundWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={handleRun}
-            className="flex h-8 items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500"
+            className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500 md:h-8"
           >
             <Play className="h-3.5 w-3.5" />
             <span>Run</span>
@@ -277,7 +375,7 @@ export const PlaygroundWorkspace: React.FC = () => {
             type="button"
             onClick={handleStop}
             title="Stop execution / reset preview"
-            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+            className={`flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors md:h-8 ${
               isRunning
                 ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
                 : 'border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]'
@@ -291,7 +389,7 @@ export const PlaygroundWorkspace: React.FC = () => {
             type="button"
             onClick={() => void saveCurrentProject('Manual save')}
             title="Save & create restore point (Ctrl/Cmd + S)"
-            className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 md:h-8 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
           >
             <Save className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Save</span>
@@ -329,7 +427,7 @@ export const PlaygroundWorkspace: React.FC = () => {
             type="button"
             onClick={() => void handleShare()}
             title="Create shareable project snapshot link"
-            className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 md:h-8 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
           >
             {shareMessage ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Share2 className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">{shareMessage ? 'Copied' : 'Share'}</span>
@@ -340,7 +438,7 @@ export const PlaygroundWorkspace: React.FC = () => {
               type="button"
               onClick={() => setShowDownloadMenu((v) => !v)}
               title="Download ZIP or active file"
-              className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+              className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 md:h-8 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
             >
               <Download className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Export</span>
@@ -373,8 +471,8 @@ export const PlaygroundWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowPkgModal(true)}
-            title="Manage npm packages & package.json"
-            className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
+            title="Manage npm and Python Pyodide packages"
+            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 md:h-8 dark:border-[#1E2D45] dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
           >
             <Package className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">Packages</span>
@@ -436,14 +534,24 @@ export const PlaygroundWorkspace: React.FC = () => {
         })}
       </div>
 
-      {/* Desktop Multi-Pane Workspace */}
-      <div className="hidden min-h-0 flex-1 md:flex">
+      {/* Desktop Multi-Pane Workspace with Resizable Dividers */}
+      <div ref={workspaceRowRef} className="hidden min-h-0 flex-1 md:flex">
         {/* Left File Sidebar */}
-        <div className="w-60 shrink-0">
+        <div className="shrink-0" style={{ width: `${sidebarWidth}px` }}>
           <FileSidebar />
         </div>
 
-        {/* Center Editor + Bottom Console/Problems/Output/Network */}
+        {/* Sidebar Horizontal Resize Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize file explorer (double-click to reset)"
+          onMouseDown={startResizeSidebar}
+          onDoubleClick={() => setSidebarWidth(240)}
+          className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-cyan-500/50"
+        />
+
+        {/* Center Editor + Bottom Console/Problems/Output/Network/History */}
         <div className="flex min-w-0 flex-1 flex-col border-r border-slate-200 dark:border-[#1E2D45]">
           <div className="min-h-0 flex-1">
             <CodeEditor
@@ -451,13 +559,34 @@ export const PlaygroundWorkspace: React.FC = () => {
               onOpenAiAssist={() => setShowAiDrawer(true)}
             />
           </div>
-          <div className="h-56 shrink-0">
+
+          {/* Editor/Bottom Vertical Resize Handle */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            title="Drag to resize console/output panel (double-click to reset)"
+            onMouseDown={startResizeBottom}
+            onDoubleClick={() => setBottomHeight(224)}
+            className="h-1 shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-cyan-500/50"
+          />
+
+          <div className="shrink-0" style={{ height: `${bottomHeight}px` }}>
             <BottomPanel onEvalConsole={handleEvalConsole} />
           </div>
         </div>
 
+        {/* Preview Horizontal Resize Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize preview pane (double-click to reset)"
+          onMouseDown={startResizePreview}
+          onDoubleClick={() => setPreviewWidthPct(46)}
+          className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-cyan-500/50"
+        />
+
         {/* Right Live Preview */}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 shrink-0" style={{ width: `${previewWidthPct}%` }}>
           <PreviewPane iframeRef={iframeRef} activeNonceRef={activeNonceRef} />
         </div>
 

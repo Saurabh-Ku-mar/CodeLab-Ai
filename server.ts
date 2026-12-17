@@ -46,12 +46,15 @@ function apiRateLimiter(req: Request, res: Response, next: NextFunction): void {
 // --- Provider-Independent AI Assistant Architecture ---
 type AIAction =
   | 'generate'
+  | 'generate-python'
   | 'generate-website'
   | 'explain'
   | 'bugs'
+  | 'debug-python'
   | 'fix'
   | 'refactor'
   | 'optimize'
+  | 'convert'
   | 'component'
   | 'explain-error'
   | 'tests'
@@ -63,12 +66,15 @@ type AIAction =
 
 const ALLOWED_ACTIONS = [
   'generate',
+  'generate-python',
   'generate-website',
   'explain',
   'bugs',
+  'debug-python',
   'fix',
   'refactor',
   'optimize',
+  'convert',
   'component',
   'explain-error',
   'tests',
@@ -90,6 +96,7 @@ interface AIAssistInput {
   prompt: string;
   code?: string;
   language?: string;
+  targetLanguage?: string;
   fileName?: string;
   errorMessage?: string;
   projectFiles?: ProjectContextFile[];
@@ -138,9 +145,20 @@ function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; 
     'Be accurate, concise, security-conscious, and practical. Never invent APIs or pretend code ran when it did not.',
     isFullSite
       ? 'Generate a complete, responsive, accessible multi-file web project inside `generatedFiles` (typically index.html, styles.css, app.js or React files). Every generated path must be a safe relative path.'
-      : 'When modifying or generating code for the active file, return clean, complete, production-ready code inside `suggestedCode` without markdown code fences inside the JSON string.',
+      : 'When modifying, converting, or generating code for the active file, return clean, complete, production-ready code inside `suggestedCode` without markdown code fences inside the JSON string.',
+    input.action === 'generate-python'
+      ? 'Write idiomatic PEP-8 Python 3 code compatible with standard library or Pyodide scientific wheels (numpy, pandas, matplotlib, sympy).'
+      : '',
+    input.action === 'debug-python'
+      ? 'Diagnose Python tracebacks, indentation issues, NameError/TypeError/ValueError, or Pyodide WASM constraints, explain the root cause clearly, and provide corrected Python 3 code in `suggestedCode`.'
+      : '',
+    input.action === 'convert' && input.targetLanguage
+      ? `Convert the provided code cleanly to idiomatic ${input.targetLanguage}, preserving behavior and edge-case handling, and place the full converted code in \`suggestedCode\`.`
+      : '',
     'For read-only questions (`explain`, `bugs`, `explain-error`, `seo`, `accessibility`, `security`, `chat`), leave `suggestedCode` empty unless a concrete fix is helpful.',
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const projectContext =
     input.projectFiles && input.projectFiles.length > 0
@@ -152,7 +170,8 @@ function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; 
 
   const userParts = [
     `Action: ${input.action}`,
-    input.language ? `Language: ${input.language}` : '',
+    input.language ? `Source Language: ${input.language}` : '',
+    input.targetLanguage ? `Target Language: ${input.targetLanguage}` : '',
     input.fileName ? `Active File: ${input.fileName}` : '',
     `User Request: ${input.prompt}`,
     input.errorMessage ? `Compiler/Runtime Error:\n${input.errorMessage}` : '',
@@ -371,6 +390,7 @@ const AiAssistSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
   code: z.string().max(40_000).optional(),
   language: z.string().max(40).optional(),
+  targetLanguage: z.string().max(40).optional(),
   fileName: z.string().max(160).optional(),
   errorMessage: z.string().max(4000).optional(),
   provider: z.enum(['auto', 'gemini', 'openai']).optional(),
@@ -449,7 +469,7 @@ function extractHeaderToken(req: Request, headerName: string): string | null {
 }
 
 // --- Express App Setup ---
-async function createServer(): Promise<void> {
+export async function createApp(): Promise<express.Express> {
   const app = express();
   app.set('trust proxy', 1);
 
@@ -542,6 +562,7 @@ async function createServer(): Promise<void> {
         prompt: parsed.data.prompt,
         code: parsed.data.code,
         language: parsed.data.language,
+        targetLanguage: parsed.data.targetLanguage,
         fileName: parsed.data.fileName,
         errorMessage: parsed.data.errorMessage,
         projectFiles: parsed.data.projectFiles,
@@ -1518,6 +1539,12 @@ if (window.opener) {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  return app;
+}
+
+async function startStandaloneServer(): Promise<void> {
+  const app = await createApp();
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1538,7 +1565,9 @@ if (window.opener) {
   });
 }
 
-createServer().catch((err) => {
-  console.error('Failed to start CodeLab AI server:', err);
-  process.exit(1);
-});
+if (process.env.VERCEL !== '1') {
+  startStandaloneServer().catch((err) => {
+    console.error('Failed to start CodeLab AI server:', err);
+    process.exit(1);
+  });
+}

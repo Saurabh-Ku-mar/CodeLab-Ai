@@ -340,9 +340,12 @@ export const DatabaseStudioView: React.FC<DatabaseStudioViewProps> = ({ onOpenAu
               <button
                 type="button"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(sqlDraft);
-                  setCopiedSql(true);
-                  setTimeout(() => setCopiedSql(false), 1500);
+                  const { copyToClipboard } = await import('../lib/clipboard');
+                  const ok = await copyToClipboard(sqlDraft);
+                  if (ok) {
+                    setCopiedSql(true);
+                    setTimeout(() => setCopiedSql(false), 1500);
+                  }
                 }}
                 className="flex items-center gap-1 rounded-lg bg-cyan-600 px-3 py-1.5 font-semibold text-white hover:bg-cyan-500"
               >

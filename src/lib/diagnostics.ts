@@ -288,6 +288,192 @@ export function validateScriptSyntax(file: ProjectFile): ProblemEntry[] {
   }
 }
 
+export function validatePythonSyntax(code: string, filePath = 'main.py'): ProblemEntry[] {
+  const problems: ProblemEntry[] = [];
+  const lines = code.replace(/\r\n/g, '\n').split('\n');
+  const delimStack: Array<{ ch: string; line: number; col: number }> = [];
+  const matchingOpen: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+  let tripleQuote: { quote: string; line: number } | null = null;
+  let seenIndentKind: 'space' | 'tab' | null = null;
+  let expectIndentFromLine: { line: number; indent: number } | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const line = lines[i];
+
+    if (!tripleQuote) {
+      const leadMatch = line.match(/^[ \t]+/);
+      const lead = leadMatch ? leadMatch[0] : '';
+      const trimmed = line.trim();
+      if (trimmed && !trimmed.startsWith('#')) {
+        if (lead.includes(' ') && lead.includes('\t')) {
+          problems.push({
+            id: `py_mixed_indent_${lineNum}`,
+            severity: 'error',
+            filePath,
+            line: lineNum,
+            column: 1,
+            message: 'TabError: inconsistent use of tabs and spaces in indentation.',
+            rule: 'python-indentation',
+          });
+        } else if (lead.length > 0 && delimStack.length === 0) {
+          const kind = lead.includes('\t') ? 'tab' : 'space';
+          if (seenIndentKind && seenIndentKind !== kind) {
+            problems.push({
+              id: `py_mixed_file_indent_${lineNum}`,
+              severity: 'warning',
+              filePath,
+              line: lineNum,
+              column: 1,
+              message: `Mixed ${kind}s and ${seenIndentKind}s across indentation levels.`,
+              rule: 'python-indentation',
+            });
+          } else {
+            seenIndentKind = kind;
+          }
+        }
+
+        const currentIndent = lead.replace(/\t/g, '    ').length;
+        if (expectIndentFromLine && delimStack.length === 0) {
+          if (currentIndent <= expectIndentFromLine.indent) {
+            problems.push({
+              id: `py_expected_indent_${lineNum}`,
+              severity: 'error',
+              filePath,
+              line: lineNum,
+              column: 1,
+              message: `IndentationError: expected an indented block after line ${expectIndentFromLine.line}.`,
+              rule: 'python-indentation',
+            });
+          }
+          expectIndentFromLine = null;
+        }
+      }
+    }
+
+    let inString: string | null = null;
+    let codeWithoutStringsOrComments = '';
+    for (let col = 0; col < line.length; col++) {
+      const ch = line[col];
+      const tri = line.slice(col, col + 3);
+
+      if (tripleQuote) {
+        if (tri === tripleQuote.quote) {
+          tripleQuote = null;
+          col += 2;
+        }
+        continue;
+      }
+
+      if (inString) {
+        if (ch === '\\') {
+          col++;
+          continue;
+        }
+        if (ch === inString) {
+          inString = null;
+        }
+        continue;
+      }
+
+      if (ch === '#') {
+        break;
+      }
+
+      if (tri === '"""' || tri === "'''") {
+        tripleQuote = { quote: tri, line: lineNum };
+        col += 2;
+        continue;
+      }
+
+      if (ch === '"' || ch === "'") {
+        inString = ch;
+        continue;
+      }
+
+      codeWithoutStringsOrComments += ch;
+
+      if (ch === '(' || ch === '[' || ch === '{') {
+        delimStack.push({ ch, line: lineNum, col: col + 1 });
+      } else if (ch === ')' || ch === ']' || ch === '}') {
+        const expected = matchingOpen[ch];
+        const top = delimStack[delimStack.length - 1];
+        if (!top || top.ch !== expected) {
+          problems.push({
+            id: `py_delim_${lineNum}_${col}`,
+            severity: 'error',
+            filePath,
+            line: lineNum,
+            column: col + 1,
+            message: `SyntaxError: unmatched '${ch}'.`,
+            rule: 'python-syntax',
+          });
+        } else {
+          delimStack.pop();
+        }
+      }
+    }
+
+    if (inString && !line.trimEnd().endsWith('\\')) {
+      problems.push({
+        id: `py_unclosed_str_${lineNum}`,
+        severity: 'error',
+        filePath,
+        line: lineNum,
+        column: line.length,
+        message: `SyntaxError: unterminated string literal (${inString}).`,
+        rule: 'python-syntax',
+      });
+    }
+
+    const cleanTrimmed = codeWithoutStringsOrComments.trim();
+    if (!tripleQuote && delimStack.length === 0 && cleanTrimmed.endsWith(':')) {
+      const leadIndent = (line.match(/^[ \t]*/) || [''])[0].replace(/\t/g, '    ').length;
+      if (/^(async\s+def|def|class|if|elif|else|for|async\s+for|while|try|except|finally|with|async\s+with|match|case)\b/.test(cleanTrimmed)) {
+        expectIndentFromLine = { line: lineNum, indent: leadIndent };
+      }
+    }
+  }
+
+  if (tripleQuote) {
+    problems.push({
+      id: `py_unclosed_triple_${tripleQuote.line}`,
+      severity: 'error',
+      filePath,
+      line: tripleQuote.line,
+      column: 1,
+      message: `SyntaxError: unterminated triple-quoted string (${tripleQuote.quote}).`,
+      rule: 'python-syntax',
+    });
+  }
+
+  for (const unclosed of delimStack) {
+    problems.push({
+      id: `py_unclosed_delim_${unclosed.line}_${unclosed.col}`,
+      severity: 'error',
+      filePath,
+      line: unclosed.line,
+      column: unclosed.col,
+      message: `SyntaxError: '${unclosed.ch}' was never closed.`,
+      rule: 'python-syntax',
+    });
+  }
+
+  if (expectIndentFromLine) {
+    problems.push({
+      id: `py_eof_indent_${expectIndentFromLine.line}`,
+      severity: 'error',
+      filePath,
+      line: expectIndentFromLine.line,
+      column: 1,
+      message: `IndentationError: expected an indented block after line ${expectIndentFromLine.line}.`,
+      rule: 'python-indentation',
+    });
+  }
+
+  return problems;
+}
+
 export function analyzeProjectProblems(files: ProjectFile[]): ProblemEntry[] {
   const all: ProblemEntry[] = [];
   for (const file of files) {
@@ -297,6 +483,8 @@ export function analyzeProjectProblems(files: ProjectFile[]): ProblemEntry[] {
       all.push(...validateCss(file.content, file.path));
     } else if (file.language === 'json') {
       all.push(...validateJson(file.content, file.path));
+    } else if (file.language === 'python') {
+      all.push(...validatePythonSyntax(file.content, file.path));
     } else if (
       file.language === 'javascript' ||
       file.language === 'typescript' ||

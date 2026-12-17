@@ -124,7 +124,7 @@ export const LANGUAGE_REGISTRY: Record<SupportedLanguage, LanguageMeta> = {
     extensions: ['.py'],
     runtime: 'browser-pyodide',
     executable: true,
-    formattable: false,
+    formattable: true,
     runtimeDescription: 'Executes in-browser via Pyodide WebAssembly inside an isolated Web Worker.',
   },
   c: {

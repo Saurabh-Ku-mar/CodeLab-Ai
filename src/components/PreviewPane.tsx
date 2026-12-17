@@ -68,6 +68,16 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ iframeRef, activeNonce
     return DOMPurify.sanitize(raw);
   }, [isMarkdownView, activeFile]);
 
+  // Allow Escape key to exit fullscreen preview cleanly
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreen]);
+
   // Listen for sandboxed iframe messages
   useEffect(() => {
     const handler = (event: MessageEvent) => {
@@ -233,7 +243,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ iframeRef, activeNonce
           <button
             type="button"
             onClick={() => setIsFullscreen((f) => !f)}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Preview'}
+            title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Fullscreen Preview'}
             className="rounded p-1.5 text-slate-600 hover:bg-slate-200 dark:text-[#A8B6C8] dark:hover:bg-[#101D30]"
           >
             {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -280,6 +290,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ iframeRef, activeNonce
                 title="CodeLab AI Sandboxed Preview"
                 srcDoc={bundled.srcDoc}
                 sandbox="allow-scripts allow-forms allow-modals"
+                referrerPolicy="no-referrer"
                 className="h-full w-full border-0 bg-white"
               />
             </div>

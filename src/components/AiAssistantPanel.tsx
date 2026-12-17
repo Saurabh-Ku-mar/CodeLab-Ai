@@ -9,15 +9,19 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { copyToClipboard } from '../lib/clipboard';
 import { useIdeStore } from '../store/useIdeStore';
 
 type AiActionId =
   | 'generate'
+  | 'generate-python'
   | 'explain'
   | 'bugs'
+  | 'debug-python'
   | 'fix'
   | 'refactor'
   | 'optimize'
+  | 'convert'
   | 'component'
   | 'explain-error'
   | 'tests'
@@ -25,15 +29,30 @@ type AiActionId =
 
 const AI_ACTIONS: Array<{ id: AiActionId; label: string; defaultPrompt: string }> = [
   { id: 'generate', label: 'Generate Code', defaultPrompt: 'Generate code for: ' },
+  { id: 'generate-python', label: 'Generate Python', defaultPrompt: 'Write a clean Python 3 script for: ' },
   { id: 'explain', label: 'Explain Code', defaultPrompt: 'Explain how this code works and highlight key logic.' },
+  { id: 'debug-python', label: 'Debug Python', defaultPrompt: 'Analyze this Python code and traceback, explain the root cause, and provide fixed code.' },
   { id: 'bugs', label: 'Detect Bugs', defaultPrompt: 'Inspect this file for bugs, edge cases, and security issues.' },
-  { id: 'fix', label: 'Suggest Fixes', defaultPrompt: 'Fix any bugs or issues in this file and return corrected code.' },
-  { id: 'refactor', label: 'Refactor', defaultPrompt: 'Refactor this code for clarity and maintainability.' },
+  { id: 'fix', label: 'Fix Code', defaultPrompt: 'Fix any bugs or issues in this file and return corrected code.' },
   { id: 'optimize', label: 'Optimize', defaultPrompt: 'Optimize performance and memory efficiency in this file.' },
-  { id: 'component', label: 'HTML/CSS Component', defaultPrompt: 'Create a responsive, accessible HTML and CSS component for: ' },
-  { id: 'explain-error', label: 'Explain Error', defaultPrompt: 'Explain the current compiler or runtime error and how to fix it.' },
-  { id: 'tests', label: 'Create Tests', defaultPrompt: 'Write unit tests covering normal and edge cases for this file.' },
+  { id: 'convert', label: 'Convert Language', defaultPrompt: 'Convert this file cleanly to the target language while preserving behavior.' },
+  { id: 'tests', label: 'Test Cases', defaultPrompt: 'Write unit tests covering normal and edge cases for this file.' },
+  { id: 'explain-error', label: 'Explain Error', defaultPrompt: 'Explain the current compiler or runtime error in simple language and how to fix it.' },
   { id: 'docs', label: 'Generate Docs', defaultPrompt: 'Generate concise documentation and JSDoc/docstrings for this file.' },
+  { id: 'refactor', label: 'Refactor', defaultPrompt: 'Refactor this code for clarity and maintainability.' },
+  { id: 'component', label: 'UI Component', defaultPrompt: 'Create a responsive, accessible HTML and CSS component for: ' },
+];
+
+const CONVERT_TARGET_LANGUAGES = [
+  'Python',
+  'TypeScript',
+  'JavaScript',
+  'React TSX',
+  'Go',
+  'Rust',
+  'Java',
+  'C++',
+  'SQL',
 ];
 
 interface AiStatusResponse {
@@ -59,6 +78,7 @@ interface AiAssistantPanelProps {
 export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = false, onClose }) => {
   const activeProject = useIdeStore((s) => s.activeProject);
   const consoleEntries = useIdeStore((s) => s.consoleEntries);
+  const outputEntries = useIdeStore((s) => s.outputEntries);
   const problems = useIdeStore((s) => s.problems);
   const previewError = useIdeStore((s) => s.previewError);
   const editorCommands = useIdeStore((s) => s.editorCommands);
@@ -68,6 +88,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
 
   const [status, setStatus] = useState<AiStatusResponse | null>(null);
   const [action, setAction] = useState<AiActionId>('explain');
+  const [targetLanguage, setTargetLanguage] = useState<string>('Python');
   const [prompt, setPrompt] = useState('Explain how this code works and highlight key logic.');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,12 +114,16 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
 
   const latestError = useMemo(() => {
     if (previewError) return previewError;
+    const errOutput = [...outputEntries]
+      .reverse()
+      .find((o) => o.stream === 'error' || o.stream === 'stderr');
+    if (errOutput) return errOutput.text;
     const errConsole = [...consoleEntries].reverse().find((c) => c.level === 'error');
     if (errConsole) return errConsole.args.join(' ');
     const errProb = problems.find((p) => p.severity === 'error');
     if (errProb) return `${errProb.filePath}:${errProb.line} - ${errProb.message}`;
     return undefined;
-  }, [previewError, consoleEntries, problems]);
+  }, [previewError, outputEntries, consoleEntries, problems]);
 
   const diffPreview = useMemo(() => {
     if (!result?.suggestedCode || !activeFile) return [];
@@ -132,6 +157,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
           prompt: prompt.trim(),
           code: codeContext,
           language: activeFile?.language,
+          targetLanguage: action === 'convert' ? targetLanguage : undefined,
           fileName: activeFile?.path,
           errorMessage: latestError,
         }),
@@ -157,9 +183,11 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
 
   const handleCopyCode = async () => {
     if (!result?.suggestedCode) return;
-    await navigator.clipboard.writeText(result.suggestedCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    const ok = await copyToClipboard(result.suggestedCode);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
   };
 
   return (
@@ -205,7 +233,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
         </div>
 
         {/* Action Grid */}
-        <div className={`mb-3 grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-5'}`}>
+        <div className={`mb-3 grid gap-1.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-5'}`}>
           {AI_ACTIONS.map((item) => (
             <button
               key={item.id}
@@ -222,13 +250,33 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
           ))}
         </div>
 
+        {action === 'convert' && (
+          <div className="mb-3 flex items-center gap-2 text-xs">
+            <label htmlFor="ai-target-lang" className="font-medium text-slate-700 dark:text-[#A8B6C8]">
+              Target Language:
+            </label>
+            <select
+              id="ai-target-lang"
+              value={targetLanguage}
+              onChange={(e) => setTargetLanguage(e.target.value)}
+              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 dark:border-[#1E2D45] dark:bg-[#101D30] dark:text-[#F1F5F9]"
+            >
+              {CONVERT_TARGET_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Prompt Form */}
         <form onSubmit={handleSubmit} className="space-y-2">
           <textarea
             rows={3}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe what you want to build, debug, or refactor..."
+            placeholder="Describe what you want to generate, debug, optimize, or convert..."
             className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none dark:border-[#1E2D45] dark:bg-[#050B16] dark:text-[#F1F5F9] dark:placeholder:text-[#718096]"
           />
           <div className="flex items-center justify-between">
@@ -301,7 +349,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
                       <span>{copied ? 'Copied' : 'Copy'}</span>
                     </button>
 
-                    {activeFile && (
+                    {activeFile && action !== 'convert' && (
                       <button
                         type="button"
                         onClick={handleApplySuggestion}
@@ -316,7 +364,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({ compact = fa
                 </div>
 
                 <div className="max-h-72 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed">
-                  {showDiff && activeFile ? (
+                  {showDiff && activeFile && action !== 'convert' ? (
                     diffPreview.map((part, idx) => (
                       <pre
                         key={idx}

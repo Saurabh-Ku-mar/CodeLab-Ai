@@ -112,13 +112,12 @@ export const SourceCodeViewer: React.FC<SourceCodeViewerProps> = ({
 
   const handleCopy = async () => {
     if (isEmpty) return;
-    try {
-      await navigator.clipboard.writeText(currentTab.code);
+    const { copyToClipboard } = await import('../lib/clipboard');
+    const ok = await copyToClipboard(currentTab.code);
+    if (ok) {
       setCopiedTab(currentTab.id);
       onCopyCode?.();
       setTimeout(() => setCopiedTab(null), 2000);
-    } catch {
-      // Clipboard fallback
     }
   };
 

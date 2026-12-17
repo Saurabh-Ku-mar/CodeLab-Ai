@@ -117,14 +117,17 @@ export const PublishedTemplatesView: React.FC<PublishedTemplatesViewProps> = ({
           : proj.jsCode;
       if (!combined.trim()) return;
 
-      await navigator.clipboard.writeText(combined);
-      setCopiedId(item.id);
-      setTimeout(() => setCopiedId(null), 1800);
-      void fetch(`/api/templates/${encodeURIComponent(item.slug)}/track`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ metric: 'copy' }),
-      }).catch(() => undefined);
+      const { copyToClipboard } = await import('../lib/clipboard');
+      const ok = await copyToClipboard(combined);
+      if (ok) {
+        setCopiedId(item.id);
+        setTimeout(() => setCopiedId(null), 1800);
+        void fetch(`/api/templates/${encodeURIComponent(item.slug)}/track`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ metric: 'copy' }),
+        }).catch(() => undefined);
+      }
     } catch {
       // Ignore copy failures
     }

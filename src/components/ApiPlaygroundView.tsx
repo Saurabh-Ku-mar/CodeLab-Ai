@@ -249,9 +249,12 @@ export const ApiPlaygroundView: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(generatedCurl);
-                  setCopiedCurl(true);
-                  setTimeout(() => setCopiedCurl(false), 1500);
+                  const { copyToClipboard } = await import('../lib/clipboard');
+                  const ok = await copyToClipboard(generatedCurl);
+                  if (ok) {
+                    setCopiedCurl(true);
+                    setTimeout(() => setCopiedCurl(false), 1500);
+                  }
                 }}
                 className="flex items-center gap-1 rounded border border-slate-200 px-2 py-1 dark:border-[#1E2D45]"
               >

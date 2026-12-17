@@ -16,14 +16,25 @@ import type {
   BottomPanelTab,
   ConsoleEntry,
   EditorSettings,
+  ExecutionHistoryEntry,
   NetworkEntry,
+  PendingPythonInput,
   ProblemEntry,
   Project,
   ProjectFile,
   ProjectSnapshot,
+  PythonPackageInfo,
+  RuntimeImageOutput,
   RuntimeOutputEntry,
   SupportedLanguage,
 } from '../types/ide';
+
+export interface PythonPackageStatus {
+  installing: boolean;
+  progress: number | null;
+  message: string | null;
+  error: string | null;
+}
 
 interface IdeState {
   initialized: boolean;
@@ -41,6 +52,12 @@ interface IdeState {
   problems: ProblemEntry[];
   networkEntries: NetworkEntry[];
   outputEntries: RuntimeOutputEntry[];
+  outputImages: RuntimeImageOutput[];
+  pendingInputPrompt: PendingPythonInput | null;
+  stdinQueue: string;
+  installedPythonPackages: PythonPackageInfo[];
+  pythonPkgStatus: PythonPackageStatus;
+  executionHistory: ExecutionHistoryEntry[];
   bottomTab: BottomPanelTab;
   previewNonce: number;
   previewError: string | null;
@@ -98,6 +115,13 @@ interface IdeState {
   clearNetwork: () => void;
   appendOutput: (entry: Omit<RuntimeOutputEntry, 'id' | 'timestamp'>) => void;
   clearOutput: () => void;
+  appendOutputImage: (img: Omit<RuntimeImageOutput, 'id' | 'timestamp'>) => void;
+  setPendingInputPrompt: (prompt: PendingPythonInput | null) => void;
+  setStdinQueue: (stdin: string) => void;
+  setInstalledPythonPackages: (pkgs: PythonPackageInfo[]) => void;
+  setPythonPkgStatus: (status: Partial<PythonPackageStatus>) => void;
+  recordExecution: (entry: Omit<ExecutionHistoryEntry, 'id' | 'timestamp'>) => void;
+  clearExecutionHistory: () => void;
 
   // Settings
   updateSettings: (partial: Partial<EditorSettings>) => Promise<void>;
@@ -138,6 +162,17 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   problems: [],
   networkEntries: [],
   outputEntries: [],
+  outputImages: [],
+  pendingInputPrompt: null,
+  stdinQueue: '',
+  installedPythonPackages: [],
+  pythonPkgStatus: {
+    installing: false,
+    progress: null,
+    message: null,
+    error: null,
+  },
+  executionHistory: [],
   bottomTab: 'console',
   previewNonce: 1,
   previewError: null,
@@ -781,7 +816,35 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         },
       ],
     })),
-  clearOutput: () => set({ outputEntries: [] }),
+  clearOutput: () => set({ outputEntries: [], outputImages: [], pendingInputPrompt: null }),
+  appendOutputImage: (img) =>
+    set((s) => ({
+      outputImages: [
+        ...s.outputImages.slice(-19),
+        {
+          ...img,
+          id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+        },
+      ],
+    })),
+  setPendingInputPrompt: (prompt) => set({ pendingInputPrompt: prompt }),
+  setStdinQueue: (stdin) => set({ stdinQueue: stdin }),
+  setInstalledPythonPackages: (pkgs) => set({ installedPythonPackages: pkgs }),
+  setPythonPkgStatus: (status) =>
+    set((s) => ({ pythonPkgStatus: { ...s.pythonPkgStatus, ...status } })),
+  recordExecution: (entry) =>
+    set((s) => ({
+      executionHistory: [
+        {
+          ...entry,
+          id: `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+        },
+        ...s.executionHistory.slice(0, 49),
+      ],
+    })),
+  clearExecutionHistory: () => set({ executionHistory: [] }),
 
   updateSettings: async (partial) => {
     const next = { ...get().settings, ...partial };

@@ -99,6 +99,34 @@ export interface RuntimeOutputEntry {
   timestamp: number;
 }
 
+export interface RuntimeImageOutput {
+  id: string;
+  dataUrl: string;
+  caption?: string;
+  timestamp: number;
+}
+
+export interface PythonPackageInfo {
+  name: string;
+  version: string;
+}
+
+export interface PendingPythonInput {
+  runId: string;
+  prompt: string;
+}
+
+export interface ExecutionHistoryEntry {
+  id: string;
+  projectId: string;
+  filePath: string;
+  runtime: 'python' | 'javascript' | 'typescript' | 'web' | 'markdown';
+  status: 'success' | 'error' | 'timeout' | 'stopped';
+  durationMs: number;
+  timestamp: number;
+  outputPreview: string;
+}
+
 export interface EditorSettings {
   theme: 'dark' | 'light';
   editorEngine: 'codemirror' | 'monaco';
@@ -137,7 +165,7 @@ export type AppSection =
   | 'settings'
   | 'ai';
 
-export type BottomPanelTab = 'console' | 'problems' | 'output' | 'network';
+export type BottomPanelTab = 'console' | 'problems' | 'output' | 'network' | 'history';
 
 export interface ViewportPreset {
   id: string;

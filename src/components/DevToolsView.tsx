@@ -3,8 +3,9 @@ import { diffLines } from 'diff';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { Check, Copy, Search } from 'lucide-react';
+import { copyToClipboard } from '../lib/clipboard';
 import { validateCss, validateHtml, validateJson } from '../lib/diagnostics';
-import { formatCode, minifyCode } from '../lib/formatter';
+import { decodeHtmlEntities, encodeHtmlEntities, formatCode, minifyCode } from '../lib/formatter';
 import { useIdeStore } from '../store/useIdeStore';
 import type { SupportedLanguage } from '../types/ide';
 
@@ -40,7 +41,7 @@ const TOOL_LIST: Array<{ id: ToolId; label: string }> = [
   { id: 'base64', label: 'Base64 Encoder/Decoder' },
   { id: 'url', label: 'URL Encoder/Decoder' },
   { id: 'timestamp', label: 'Timestamp Converter' },
-  { id: 'entities', label: 'HTML Entity Encoder' },
+  { id: 'entities', label: 'HTML Entity Encoder/Decoder' },
   { id: 'diff', label: 'Diff Viewer' },
   { id: 'search', label: 'Project Code Search' },
   { id: 'console-ref', label: 'JavaScript Console' },
@@ -105,6 +106,7 @@ export const DevToolsView: React.FC = () => {
   const [jsonInput, setJsonInput] = useState('{"name":"CodeLab AI","version":1,"features":["IDE","Pyodide"]}');
   const [fmtLang, setFmtLang] = useState<SupportedLanguage>('javascript');
   const [fmtInput, setFmtInput] = useState('function greet(name){return "Hello "+name;}');
+  const [fmtError, setFmtError] = useState<string | null>(null);
   const [minLang, setMinLang] = useState<'html' | 'css' | 'javascript' | 'json'>('css');
   const [minInput, setMinInput] = useState('/* Primary card */\n.card {\n  padding: 16px;\n  color: #f1f5f9;\n}');
   const [htmlInput, setHtmlInput] = useState('<div id="main">\n  <img src="banner.png">\n  <p>Hello world\n</div>');
@@ -121,7 +123,8 @@ export const DevToolsView: React.FC = () => {
   const [urlPlain, setUrlPlain] = useState('https://codelab.dev/search?q=react hooks&lang=tsx');
   const [urlEncoded, setUrlEncoded] = useState('https%3A%2F%2Fcodelab.dev%2Fsearch%3Fq%3Dreact%20hooks%26lang%3Dtsx');
   const [tsInput, setTsInput] = useState(String(Math.floor(Date.now() / 1000)));
-  const [entityInput, setEntityInput] = useState('<script>alert("xss")</script>');
+  const [entityPlain, setEntityPlain] = useState('<script>alert("xss")</script>');
+  const [entityEncoded, setEntityEncoded] = useState('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
   const [diffA, setDiffA] = useState('const port = 3000;\nconst host = "localhost";\nconsole.log(port);');
   const [diffB, setDiffB] = useState('const port = Number(process.env.PORT) || 3000;\nconst host = "0.0.0.0";\nconsole.log(host, port);');
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,9 +132,11 @@ export const DevToolsView: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const copyText = async (id: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1400);
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1400);
+    }
   };
 
   // Computations
@@ -228,24 +233,6 @@ export const DevToolsView: React.FC = () => {
     return hits.slice(0, 150);
   }, [activeProject, searchQuery, searchCase]);
 
-  const encodedEntities = useMemo(() => {
-    return entityInput
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }, [entityInput]);
-
-  const decodedEntities = useMemo(() => {
-    return encodedEntities
-      .replace(/&#39;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/&gt;/g, '>')
-      .replace(/&lt;/g, '<')
-      .replace(/&amp;/g, '&');
-  }, [encodedEntities]);
-
   return (
     <div className="mx-auto flex h-full max-w-7xl flex-col gap-6 p-4 md:flex-row md:p-6">
       {/* Tool Sidebar */}
@@ -317,11 +304,15 @@ export const DevToolsView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <select
                   value={fmtLang}
-                  onChange={(e) => setFmtLang(e.target.value as SupportedLanguage)}
+                  onChange={(e) => {
+                    setFmtLang(e.target.value as SupportedLanguage);
+                    setFmtError(null);
+                  }}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-[#1E2D45] dark:bg-[#101D30]"
                 >
                   <option value="javascript">JavaScript</option>
                   <option value="typescript">TypeScript</option>
+                  <option value="python">Python</option>
                   <option value="html">HTML</option>
                   <option value="css">CSS</option>
                   <option value="json">JSON</option>
@@ -330,9 +321,10 @@ export const DevToolsView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     try {
-                      setFmtInput(formatCode(fmtInput, fmtLang, 2));
-                    } catch {
-                      // keep input on parse error
+                      setFmtError(null);
+                      setFmtInput(formatCode(fmtInput, fmtLang, fmtLang === 'python' ? 4 : 2));
+                    } catch (err: unknown) {
+                      setFmtError(err instanceof Error ? err.message : 'Unable to parse or format code.');
                     }
                   }}
                   className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500"
@@ -344,9 +336,17 @@ export const DevToolsView: React.FC = () => {
             <textarea
               rows={12}
               value={fmtInput}
-              onChange={(e) => setFmtInput(e.target.value)}
+              onChange={(e) => {
+                setFmtInput(e.target.value);
+                if (fmtError) setFmtError(null);
+              }}
               className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-[#1E2D45] dark:bg-[#050B16]"
             />
+            {fmtError && (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                Format error: {fmtError}
+              </p>
+            )}
           </div>
         )}
 
@@ -683,22 +683,57 @@ export const DevToolsView: React.FC = () => {
         {tool === 'entities' && (
           <div className="space-y-4">
             <h2 className="text-base font-semibold">HTML Entity Encoder / Decoder</h2>
-            <textarea
-              rows={4}
-              value={entityInput}
-              onChange={(e) => setEntityInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-[#1E2D45] dark:bg-[#050B16]"
-            />
-            <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Encoded Entities</span>
-                <button type="button" onClick={() => void copyText('ent', encodedEntities)} className="text-cyan-600 dark:text-cyan-400">
-                  {copiedId === 'ent' ? <Check className="inline h-3.5 w-3.5" /> : <Copy className="inline h-3.5 w-3.5" />} Copy
-                </button>
+            <p className="text-xs text-slate-500 dark:text-[#718096]">
+              Edit either box for two-way encoding or decoding (supports named, decimal, and hex entities).
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>Plain / Decoded Text</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('ent-plain', entityPlain)}
+                    className="text-cyan-600 dark:text-cyan-400"
+                  >
+                    {copiedId === 'ent-plain' ? <Check className="inline h-3.5 w-3.5" /> : <Copy className="inline h-3.5 w-3.5" />} Copy
+                  </button>
+                </div>
+                <textarea
+                  rows={5}
+                  value={entityPlain}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setEntityPlain(next);
+                    setEntityEncoded(encodeHtmlEntities(next));
+                  }}
+                  aria-label="Plain text for HTML entity encoding"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-[#1E2D45] dark:bg-[#050B16]"
+                />
               </div>
-              <pre className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono dark:border-[#1E2D45] dark:bg-[#050B16]">{encodedEntities}</pre>
-              <div className="font-medium">Round-Trip Decoded Verification</div>
-              <pre className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono dark:border-[#1E2D45] dark:bg-[#050B16]">{decodedEntities}</pre>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>Encoded HTML Entities</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyText('ent-enc', entityEncoded)}
+                    className="text-cyan-600 dark:text-cyan-400"
+                  >
+                    {copiedId === 'ent-enc' ? <Check className="inline h-3.5 w-3.5" /> : <Copy className="inline h-3.5 w-3.5" />} Copy
+                  </button>
+                </div>
+                <textarea
+                  rows={5}
+                  value={entityEncoded}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setEntityEncoded(next);
+                    setEntityPlain(decodeHtmlEntities(next));
+                  }}
+                  aria-label="Encoded HTML entities for decoding"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs dark:border-[#1E2D45] dark:bg-[#050B16]"
+                />
+              </div>
             </div>
           </div>
         )}
