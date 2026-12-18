@@ -138,7 +138,18 @@ export interface ExecutionHistoryEntry {
   id: string;
   projectId: string;
   filePath: string;
-  runtime: 'python' | 'python-linux' | 'javascript' | 'typescript' | 'web' | 'markdown';
+  runtime:
+    | 'python'
+    | 'python-linux'
+    | 'javascript'
+    | 'typescript'
+    | 'node-sandbox'
+    | 'c'
+    | 'cpp'
+    | 'java'
+    | 'php'
+    | 'web'
+    | 'markdown';
   status: 'success' | 'error' | 'timeout' | 'stopped';
   durationMs: number;
   timestamp: number;
@@ -161,6 +172,10 @@ export interface EditorSettings {
 export type AppSection =
   | 'home'
   | 'dashboard'
+  | 'academy'
+  | 'academy-practice'
+  | 'academy-projects'
+  | 'academy-progress'
   | 'playground'
   | 'visual-builder'
   | 'ai-builder'

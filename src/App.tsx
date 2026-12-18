@@ -11,6 +11,7 @@ import {
   FolderGit2,
   FolderKanban,
   Globe,
+  GraduationCap,
   Home,
   Keyboard,
   Layers,
@@ -24,10 +25,17 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Target,
+  Trophy,
   User,
   Wrench,
   X,
 } from 'lucide-react';
+import { AcademyHomeView } from './components/academy/AcademyHomeView';
+import { AcademyPracticeView } from './components/academy/AcademyPracticeView';
+import { AcademyProgressView } from './components/academy/AcademyProgressView';
+import { AcademyProjectsView } from './components/academy/AcademyProjectsView';
+import { CourseLessonView } from './components/academy/CourseLessonView';
 import { AdminProjectsView } from './components/AdminProjectsView';
 import { AiWebsiteBuilderView } from './components/AiWebsiteBuilderView';
 import { ApiPlaygroundView } from './components/ApiPlaygroundView';
@@ -45,27 +53,62 @@ import { ProjectLivePreviewView } from './components/ProjectLivePreviewView';
 import { PublishedTemplatesView } from './components/PublishedTemplatesView';
 import { PerformanceStudioView, SecurityCenterView, SeoStudioView } from './components/QualityStudios';
 import { VisualBuilderView } from './components/VisualBuilderView';
+import { isAcademyLanguageId } from './data/academy';
 import { applyRouteSeo } from './lib/seoHead';
+import { useAcademyStore } from './store/useAcademyStore';
 import { useAdminStore } from './store/useAdminStore';
 import { useAuthStore } from './store/useAuthStore';
 import { useIdeStore } from './store/useIdeStore';
+import type { AcademyLanguageId } from './types/academy';
 import type { AppSection } from './types/ide';
 import type { PublishedProject } from './types/templates';
 
 const PRIMARY_NAV: Array<{ id: AppSection; label: string }> = [
   { id: 'home', label: 'Home' },
-  { id: 'playground', label: 'Code Editor' },
-  { id: 'visual-builder', label: 'Visual Builder' },
-  { id: 'ai-builder', label: 'AI Assistant' },
-  { id: 'projects', label: 'My Websites' },
-  { id: 'templates', label: 'Project Templates' },
-  { id: 'database', label: 'Database' },
+  { id: 'academy', label: 'Academy' },
+  { id: 'academy-practice', label: 'Practice' },
+  { id: 'academy-projects', label: 'Projects' },
+  { id: 'academy-progress', label: 'My Progress' },
+  { id: 'playground', label: 'IDE' },
+  { id: 'templates', label: 'Templates' },
   { id: 'deployments', label: 'Deploy' },
 ];
 
-function parseLocationRoute(): { section: AppSection | null; slug: string | null } {
+function parseLocationRoute(): {
+  section: AppSection | null;
+  slug: string | null;
+  academyMode?: 'hub' | 'course';
+  academyLang?: AcademyLanguageId;
+  academyLessonSlug?: string | null;
+} {
   if (typeof window === 'undefined') return { section: null, slug: null };
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (p === '/academy') {
+    return { section: 'academy', slug: null, academyMode: 'hub' };
+  }
+  if (p === '/academy/practice') {
+    return { section: 'academy-practice', slug: null };
+  }
+  if (p === '/academy/projects') {
+    return { section: 'academy-projects', slug: null };
+  }
+  if (p === '/academy/progress') {
+    return { section: 'academy-progress', slug: null };
+  }
+  if (p.startsWith('/academy/')) {
+    const rest = p.slice('/academy/'.length).split('/').filter(Boolean);
+    const maybeLang = rest[0] ? decodeURIComponent(rest[0]) : '';
+    if (maybeLang && isAcademyLanguageId(maybeLang)) {
+      const lessonSlug = rest[1] ? decodeURIComponent(rest[1]) : null;
+      return {
+        section: 'academy',
+        slug: null,
+        academyMode: 'course',
+        academyLang: maybeLang,
+        academyLessonSlug: lessonSlug,
+      };
+    }
+  }
   if (p === '/templates') return { section: 'templates', slug: null };
   if (p.startsWith('/templates/')) {
     const rest = p.slice('/templates/'.length).split('/').filter(Boolean);
@@ -85,6 +128,15 @@ const ALL_STUDIOS_MENU: Array<{
   group: string;
   items: Array<{ id: AppSection; label: string; icon: React.ComponentType<{ className?: string }> }>;
 }> = [
+  {
+    group: 'Academy & Learning',
+    items: [
+      { id: 'academy', label: 'CodeLab Academy (9 Courses)', icon: GraduationCap },
+      { id: 'academy-practice', label: 'Practice & Quiz Arena', icon: Target },
+      { id: 'academy-projects', label: 'Guided Project Tracks', icon: FolderKanban },
+      { id: 'academy-progress', label: 'My Progress & Streaks', icon: Trophy },
+    ],
+  },
   {
     group: 'Create & Design',
     items: [
@@ -138,13 +190,32 @@ export default function App() {
   const adminAuthenticated = useAdminStore((s) => s.authenticated);
   const refreshAdminStatus = useAdminStore((s) => s.refreshStatus);
 
+  const activeAcademyLang = useAcademyStore((s) => s.activeLanguageId);
+  const activeAcademyLessonSlug = useAcademyStore((s) => s.activeLessonSlug);
+  const setActiveCourseLesson = useAcademyStore((s) => s.setActiveCourseLesson);
+  const syncAcademyWithCloud = useAcademyStore((s) => s.syncWithCloud);
+
   const [selectedSlug, setSelectedSlug] = useState<string | null>(() => parseLocationRoute().slug);
+  const [academyViewMode, setAcademyViewMode] = useState<'hub' | 'course'>(
+    () => parseLocationRoute().academyMode ?? 'hub'
+  );
   const [cachedProject, setCachedProject] = useState<PublishedProject | null>(null);
   const [detailFocusTab, setDetailFocusTab] = useState<'split' | 'preview' | 'source'>('split');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const openAcademyCourse = (languageId: AcademyLanguageId, lessonSlug?: string) => {
+    setActiveCourseLesson(languageId, lessonSlug);
+    const resolvedSlug = useAcademyStore.getState().activeLessonSlug;
+    setAcademyViewMode('course');
+    setActiveSection('academy');
+    const targetPath = `/academy/${encodeURIComponent(languageId)}/${encodeURIComponent(resolvedSlug)}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  };
 
   const navigate = (
     section: AppSection,
@@ -159,7 +230,28 @@ export default function App() {
       setCachedProject(null);
     }
 
-    if (section === 'template-preview' && slug) {
+    if (section === 'academy') {
+      setSelectedSlug(null);
+      setAcademyViewMode('hub');
+      if (window.location.pathname !== '/academy') {
+        window.history.pushState(null, '', '/academy');
+      }
+    } else if (section === 'academy-practice') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/academy/practice') {
+        window.history.pushState(null, '', '/academy/practice');
+      }
+    } else if (section === 'academy-projects') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/academy/projects') {
+        window.history.pushState(null, '', '/academy/projects');
+      }
+    } else if (section === 'academy-progress') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/academy/progress') {
+        window.history.pushState(null, '', '/academy/progress');
+      }
+    } else if (section === 'template-preview' && slug) {
       setSelectedSlug(slug);
       const targetPath = `/templates/${slug}/preview`;
       if (window.location.pathname !== targetPath) {
@@ -186,7 +278,8 @@ export default function App() {
       setSelectedSlug(null);
       if (
         window.location.pathname.startsWith('/templates') ||
-        window.location.pathname.startsWith('/admin')
+        window.location.pathname.startsWith('/admin') ||
+        window.location.pathname.startsWith('/academy')
       ) {
         window.history.pushState(null, '', '/');
       }
@@ -199,6 +292,14 @@ export default function App() {
       if (route.section) {
         setActiveSection(route.section);
         setSelectedSlug(route.slug);
+        if (route.section === 'academy') {
+          if (route.academyMode === 'course' && route.academyLang) {
+            setActiveCourseLesson(route.academyLang, route.academyLessonSlug ?? undefined);
+            setAcademyViewMode('course');
+          } else {
+            setAcademyViewMode('hub');
+          }
+        }
       }
     };
     void init().then(syncFromUrl);
@@ -206,10 +307,48 @@ export default function App() {
     void refreshAdminStatus();
     window.addEventListener('popstate', syncFromUrl);
     return () => window.removeEventListener('popstate', syncFromUrl);
-  }, [init, refreshConnection, refreshAdminStatus, setActiveSection]);
+  }, [init, refreshConnection, refreshAdminStatus, setActiveCourseLesson, setActiveSection]);
 
   useEffect(() => {
-    if (activeSection === 'admin-projects') {
+    if (authUser?.id) {
+      void syncAcademyWithCloud();
+    }
+  }, [authUser?.id, syncAcademyWithCloud]);
+
+  useEffect(() => {
+    if (activeSection === 'academy') {
+      applyRouteSeo({
+        title: 'CodeLab Academy — Learn Programming in English & Hinglish',
+        description:
+          'Interactive beginner-first courses in Python, JavaScript, TypeScript, HTML, CSS, C, C++, Java, and PHP with bilingual English & Hinglish explanations and hands-on coding.',
+        canonicalPath: '/academy',
+        robots: 'index, follow',
+      });
+    } else if (activeSection === 'academy-practice') {
+      applyRouteSeo({
+        title: 'Practice Arena — CodeLab Academy',
+        description:
+          'Sharpen coding fundamentals with MCQs, output prediction, debugging drills, and guided coding challenges across 9 languages.',
+        canonicalPath: '/academy/practice',
+        robots: 'index, follow',
+      });
+    } else if (activeSection === 'academy-projects') {
+      applyRouteSeo({
+        title: 'Guided Projects — CodeLab Academy',
+        description:
+          'Build 27 step-by-step beginner and intermediate coding projects across 9 programming languages and open them in the CodeLab IDE.',
+        canonicalPath: '/academy/projects',
+        robots: 'index, follow',
+      });
+    } else if (activeSection === 'academy-progress') {
+      applyRouteSeo({
+        title: 'My Progress & Streaks — CodeLab Academy',
+        description:
+          'Track lesson mastery, daily coding streaks, earned achievements, and printable non-accredited learning summaries.',
+        canonicalPath: '/academy/progress',
+        robots: 'index, follow',
+      });
+    } else if (activeSection === 'admin-projects') {
       applyRouteSeo({
         title: 'Admin Dashboard — CodeLab AI',
         description: 'Protected administrator publishing dashboard for CodeLab AI.',
@@ -235,7 +374,7 @@ export default function App() {
       applyRouteSeo({
         title: 'CodeLab AI — Build. Design. Code. Secure. Manage. Deploy.',
         description:
-          'Full-stack AI website development platform with visual drag-and-drop builder, CodeMirror & Monaco IDE, sandboxed React/TS/Python execution, and project templates library.',
+          'Full-stack AI website development platform with visual drag-and-drop builder, CodeMirror & Monaco IDE, sandboxed React/TS/Python execution, and CodeLab Academy.',
         canonicalPath: '/',
         robots: 'index, follow',
         jsonLd: {
@@ -311,6 +450,32 @@ export default function App() {
 
   const renderSection = () => {
     switch (activeSection) {
+      case 'academy':
+        return academyViewMode === 'course' ? (
+          <CourseLessonView
+            languageId={activeAcademyLang}
+            lessonSlug={activeAcademyLessonSlug}
+            onSelectLesson={(lang, slug) => openAcademyCourse(lang, slug)}
+            onBackToAcademy={() => navigate('academy')}
+          />
+        ) : (
+          <AcademyHomeView
+            onOpenCourse={(lang, slug) => openAcademyCourse(lang, slug)}
+            onOpenPractice={() => navigate('academy-practice')}
+            onOpenProjects={() => navigate('academy-projects')}
+            onOpenProgress={() => navigate('academy-progress')}
+          />
+        );
+      case 'academy-practice':
+        return <AcademyPracticeView />;
+      case 'academy-projects':
+        return <AcademyProjectsView />;
+      case 'academy-progress':
+        return (
+          <AcademyProgressView
+            onOpenCourse={(lang, slug) => openAcademyCourse(lang, slug)}
+          />
+        );
       case 'playground':
         return <PlaygroundWorkspace />;
       case 'visual-builder':
@@ -417,8 +582,8 @@ export default function App() {
               </button>
 
               {studioMenuOpen && (
-                <div className="fixed inset-x-4 top-14 z-50 mx-auto max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-[#1E2D45] dark:bg-[#091426]">
-                  <div className="grid gap-6 md:grid-cols-3">
+                <div className="fixed inset-x-4 top-14 z-50 mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-[#1E2D45] dark:bg-[#091426]">
+                  <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
                     {ALL_STUDIOS_MENU.map((grp) => (
                       <div key={grp.group}>
                         <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">

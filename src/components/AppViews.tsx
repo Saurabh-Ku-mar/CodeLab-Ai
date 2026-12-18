@@ -13,6 +13,7 @@ import {
   FolderGit2,
   FolderPlus,
   Globe,
+  GraduationCap,
   LayoutTemplate,
   Play,
   Plus,
@@ -45,6 +46,12 @@ export const HomeView: React.FC = () => {
   const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
 
   const studios = [
+    {
+      section: 'academy' as const,
+      icon: GraduationCap,
+      title: 'CodeLab Academy',
+      desc: 'Beginner-first courses in English & Hinglish across 9 languages with live coding, practice drills, 27 guided projects & AI tutor.',
+    },
     {
       section: 'visual-builder' as const,
       icon: LayoutTemplate,
@@ -103,8 +110,16 @@ export const HomeView: React.FC = () => {
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => setActiveSection('playground')}
+              onClick={() => setActiveSection('academy')}
               className="flex items-center gap-2 rounded-lg bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500"
+            >
+              <GraduationCap className="h-4 w-4" />
+              <span>Start Learning in Academy</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('playground')}
+              className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-700 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
             >
               <Play className="h-4 w-4" />
               <span>Open Code Editor</span>
@@ -112,7 +127,7 @@ export const HomeView: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveSection('visual-builder')}
-              className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-700 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
             >
               <LayoutTemplate className="h-4 w-4" />
               <span>Visual Website Builder</span>

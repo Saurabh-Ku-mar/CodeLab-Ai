@@ -600,6 +600,150 @@ export async function createApp(): Promise<express.Express> {
     }
   });
 
+  // --- CodeLab Academy Personal AI Tutor Endpoint (Gemini-backed, Server-Side Only) ---
+  const AcademyTutorSchema = z.object({
+    action: z
+      .enum([
+        'explain-concept',
+        'teach-hinglish',
+        'give-example',
+        'explain-error',
+        'explain-code',
+        'give-hint',
+        'generate-practice',
+        'recommend-next',
+        'freeform',
+      ])
+      .default('freeform'),
+    teachingLanguage: z.enum(['en', 'hinglish']).default('en'),
+    languageId: z.string().trim().min(1).max(30),
+    lessonTitle: z.string().trim().max(160).optional(),
+    prompt: z.string().trim().min(1).max(2000),
+    code: z.string().max(20_000).optional(),
+    errorMessage: z.string().max(3000).optional(),
+    completedLessonsCount: z.number().int().min(0).max(500).optional(),
+    revealSolution: z.boolean().optional(),
+  });
+
+  app.post('/api/academy/tutor', async (req: Request, res: Response) => {
+    const parsed = AcademyTutorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid tutor request.' });
+      return;
+    }
+
+    const geminiKey = getConfiguredGeminiKey();
+    const openaiKey = getConfiguredOpenAIKey();
+    if (!geminiKey && !openaiKey) {
+      res.status(503).json({
+        error:
+          'CodeLab Academy AI Tutor requires GEMINI_API_KEY (or optional OPENAI_API_KEY) configured in server secrets. Lessons, examples, progressive hints, and local runtimes work without an AI key.',
+      });
+      return;
+    }
+
+    const input = parsed.data;
+    const isHinglish = input.teachingLanguage === 'hinglish' || input.action === 'teach-hinglish';
+    const systemInstruction = [
+      'You are CodeLab Academy Personal Tutor, a warm, patient, beginner-first programming mentor.',
+      isHinglish
+        ? 'Teach primarily in natural conversational Hinglish (everyday Hindi words written clearly in the English/Roman script mixed with simple technical terms, e.g., "Variables ek box ki tarah hote hain jisme aap data store karte ho").'
+        : 'Teach in clear, jargon-free, friendly English. Explain every technical word the first time it appears.',
+      'Adapt depth to an absolute beginner unless the learner asks an advanced question.',
+      !input.revealSolution
+        ? 'CRITICAL PEDAGOGICAL RULE: If the learner asks about an exercise or requests a hint (`give-hint`), guide them step by step with a small clue and a guiding question—do NOT dump the complete exercise solution immediately.'
+        : 'The learner explicitly asked for a worked demonstration; explain why each step works clearly.',
+      'Never fabricate runtime execution results or pretend you ran C/C++/Java/PHP code locally.',
+      'Return valid JSON matching the schema: { summary, explanation, analogy, guidingQuestion, hint, suggestedCode }.',
+    ].join(' ');
+
+    const userPrompt = [
+      `Action: ${input.action}`,
+      `Course Language: ${input.languageId}`,
+      input.lessonTitle ? `Current Lesson: ${input.lessonTitle}` : '',
+      typeof input.completedLessonsCount === 'number'
+        ? `Completed Lessons Count: ${input.completedLessonsCount}`
+        : '',
+      `Learner Question / Request: ${input.prompt}`,
+      input.errorMessage ? `Error Output:\n${input.errorMessage}` : '',
+      input.code ? `Current Code:\n${input.code}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      if (geminiKey) {
+        const ai = new GoogleGenAI({
+          apiKey: geminiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  summary: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  analogy: { type: Type.STRING },
+                  guidingQuestion: { type: Type.STRING },
+                  hint: { type: Type.STRING },
+                  suggestedCode: { type: Type.STRING },
+                },
+                required: ['summary', 'explanation'],
+              },
+            },
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('AI Tutor upstream request timed out.')), 20_000)
+          ),
+        ]);
+        const raw = (response.text ?? '').trim();
+        if (!raw) throw new Error('Empty tutor response.');
+        let obj: Record<string, unknown>;
+        try {
+          obj = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          obj = { summary: 'Tutor guidance', explanation: raw };
+        }
+        res.json({
+          summary: typeof obj.summary === 'string' ? obj.summary : 'Tutor guidance',
+          explanation: typeof obj.explanation === 'string' ? obj.explanation : raw,
+          analogy: typeof obj.analogy === 'string' ? obj.analogy : undefined,
+          guidingQuestion: typeof obj.guidingQuestion === 'string' ? obj.guidingQuestion : undefined,
+          hint: typeof obj.hint === 'string' ? obj.hint : undefined,
+          suggestedCode: typeof obj.suggestedCode === 'string' ? obj.suggestedCode : undefined,
+          model: 'gemini-4-hydrogen',
+          provider: 'gemini',
+        });
+        return;
+      }
+
+      const fallback = await openaiProvider.assist({
+        action: 'explain',
+        prompt: `${systemInstruction}\n\n${userPrompt}`,
+        code: input.code,
+        language: input.languageId,
+        errorMessage: input.errorMessage,
+      });
+      res.json({
+        summary: fallback.summary,
+        explanation: fallback.explanation,
+        suggestedCode: fallback.suggestedCode,
+        model: fallback.model,
+        provider: fallback.provider,
+      });
+    } catch (err: unknown) {
+      const msg = redactSensitiveText(err instanceof Error ? err.message : 'Tutor request failed.');
+      const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') ? 429 : 500;
+      res.status(status).json({ error: `AI Tutor request failed: ${msg}` });
+    }
+  });
+
   // --- Live Website Security, Header, Performance & SEO URL Scanner (SSRF-safe) ---
   app.post('/api/scan/url', async (req: Request, res: Response) => {
     const parsed = UrlScanSchema.safeParse(req.body);
