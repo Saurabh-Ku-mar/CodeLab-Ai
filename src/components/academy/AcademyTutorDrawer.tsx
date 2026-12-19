@@ -1,17 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, BookOpen, Lightbulb, Send, Sparkles, X } from 'lucide-react';
+import { AI_ERROR_LABELS, AiClientError, requestAcademyTutor, type AcademyTutorResult } from '../../lib/aiClient';
 import { useAcademyStore } from '../../store/useAcademyStore';
 import type { AcademyLanguageId, AcademyTutorAction } from '../../types/academy';
 
-interface TutorResponsePayload {
-  summary: string;
-  explanation: string;
-  analogy?: string;
-  guidingQuestion?: string;
-  hint?: string;
-  suggestedCode?: string;
-  model?: string;
-}
+type TutorResponsePayload = AcademyTutorResult;
 
 interface TutorMessage {
   id: string;
@@ -104,33 +97,17 @@ export const AcademyTutorDrawer: React.FC<AcademyTutorDrawerProps> = ({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/academy/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action,
-          teachingLanguage,
-          languageId,
-          lessonTitle,
-          prompt: trimmed,
-          code: activeCode?.slice(0, 8000),
-          errorMessage: activeError?.slice(0, 1500),
-          completedLessonsCount: completedLessonIds.length,
-          revealSolution: false,
-        }),
+      const data = await requestAcademyTutor({
+        action,
+        teachingLanguage,
+        languageId,
+        lessonTitle,
+        prompt: trimmed,
+        code: activeCode?.slice(0, 8000),
+        errorMessage: activeError?.slice(0, 1500),
+        completedLessonsCount: completedLessonIds.length,
+        revealSolution: false,
       });
-      const data = (await res.json()) as TutorResponsePayload & { error?: string };
-      if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `e_${Date.now()}`,
-            role: 'error',
-            errorText: data.error || 'AI Tutor could not answer right now.',
-          },
-        ]);
-        return;
-      }
 
       setMessages((prev) => [
         ...prev,
@@ -140,13 +117,17 @@ export const AcademyTutorDrawer: React.FC<AcademyTutorDrawerProps> = ({
           payload: data,
         },
       ]);
-    } catch {
+    } catch (err) {
+      const errorText =
+        err instanceof AiClientError
+          ? `${AI_ERROR_LABELS[err.category]}: ${err.message}`
+          : 'Network error reaching /api/academy/tutor. Local lessons and runtimes still work.';
       setMessages((prev) => [
         ...prev,
         {
           id: `e_${Date.now()}`,
           role: 'error',
-          errorText: 'Network error reaching /api/academy/tutor. Local lessons and runtimes still work.',
+          errorText,
         },
       ]);
     } finally {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -176,7 +177,11 @@ export class ProjectTemplatesRepository {
   private readonly revokedTokens = new Set<string>();
   private supabaseAdmin: SupabaseClient | null = null;
 
-  constructor(baseDir = path.resolve(process.cwd(), 'data')) {
+  constructor(
+    baseDir = process.env.VERCEL === '1'
+      ? path.join(os.tmpdir(), 'codelab-data')
+      : path.resolve(process.cwd(), 'data')
+  ) {
     this.dataDir = baseDir;
     this.projectsFile = path.join(this.dataDir, 'published-projects.json');
     this.uploadsDir = path.join(this.dataDir, 'uploads', 'screenshots');
@@ -189,9 +194,20 @@ export class ProjectTemplatesRepository {
 
     const supa = getServerSupabaseCredentials();
     if (supa) {
-      this.supabaseAdmin = createClient(supa.url, supa.serviceKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
+      try {
+        this.supabaseAdmin = createClient(supa.url, supa.serviceKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            event: 'supabase_admin_init_failed',
+            timestamp: new Date().toISOString(),
+            errorType: err instanceof Error ? err.name : 'UnknownError',
+          })
+        );
+        this.supabaseAdmin = null;
+      }
     }
   }
 

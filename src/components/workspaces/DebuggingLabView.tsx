@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, Bug, CheckCircle2, Play, Sparkles, Wrench } from 'lucide-react';
 import { runPyodideOnce } from '../../lib/academy/runtimeRunner';
+import { AI_ERROR_LABELS, AiClientError, requestAiAssist } from '../../lib/aiClient';
 import { parsePythonTraceback } from '../../lib/pythonQuality';
 
 interface BugSample {
@@ -86,20 +87,26 @@ export const DebuggingLabView: React.FC = () => {
     setAiLoading(true);
     setAiReply(null);
     try {
-      const res = await fetch('/api/ai/assist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'debug-python',
-          prompt: `Explain and fix this Python error.\nTraceback:\n${traceback || 'Analyze this code for bugs.'}`,
-          code,
-          language: 'python',
-        }),
+      const data = await requestAiAssist({
+        action: 'debug-python',
+        prompt: `Explain and fix this Python error.\nTraceback:\n${traceback || 'Analyze this code for bugs.'}`,
+        code,
+        language: 'python',
+        fileName: 'debug_lab.py',
+        errorMessage: traceback || undefined,
       });
-      const data = (await res.json()) as { result?: string; error?: string };
-      setAiReply(res.ok ? data.result || 'No suggestion returned.' : data.error || 'AI assistant unavailable.');
-    } catch {
-      setAiReply('Network error reaching /api/ai/assist. Local traceback analyzer remains available.');
+      const parts = [
+        `${data.summary} (${data.provider} · ${data.model})`,
+        data.explanation,
+        data.suggestedCode ? `\nProposed fix:\n${data.suggestedCode}` : '',
+      ].filter(Boolean);
+      setAiReply(parts.join('\n\n'));
+    } catch (err) {
+      if (err instanceof AiClientError) {
+        setAiReply(`${AI_ERROR_LABELS[err.category]}: ${err.message}`);
+      } else {
+        setAiReply('Network error reaching /api/ai/assist. Local traceback analyzer remains available.');
+      }
     } finally {
       setAiLoading(false);
     }

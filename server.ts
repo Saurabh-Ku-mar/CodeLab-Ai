@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { redactSensitiveText, validateSafePublicUrl } from './src/lib/serverSecurity.ts';
 import { ProjectTemplatesRepository } from './src/lib/projectTemplatesRepo.ts';
@@ -127,9 +127,46 @@ interface AIProvider {
   assist(input: AIAssistInput): Promise<AIAssistOutput>;
 }
 
+type AIErrorCode =
+  | 'INVALID_REQUEST'
+  | 'AUTHENTICATION_REQUIRED'
+  | 'PERMISSION_DENIED'
+  | 'MISSING_PROVIDER_CONFIG'
+  | 'INVALID_PROVIDER_CREDENTIALS'
+  | 'PROVIDER_RATE_LIMIT'
+  | 'PROVIDER_QUOTA_EXCEEDED'
+  | 'PROVIDER_UNAVAILABLE'
+  | 'REQUEST_TIMEOUT'
+  | 'INVALID_SERVER_RESPONSE';
+
+interface ClassifiedAiError {
+  httpStatus: number;
+  code: AIErrorCode;
+  message: string;
+}
+
+const SUPPORTED_GEMINI_MODELS = ['gemini-helium', 'gemini-4-hydrogen'] as const;
+
+class AiProviderError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  constructor(message: string, opts?: { status?: number; code?: string }) {
+    super(message);
+    this.name = 'AiProviderError';
+    this.status = opts?.status;
+    this.code = opts?.code;
+  }
+}
+
 function getConfiguredGeminiKey(): string | undefined {
   const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') return undefined;
+  if (!key || key === 'MY_GEMINI_API_KEY' || key.startsWith('MY_')) return undefined;
+  return key;
+}
+
+function getConfiguredDeepSeekKey(): string | undefined {
+  const key = process.env.DEEPSEEK_API_KEY?.trim();
+  if (!key || key.startsWith('MY_')) return undefined;
   return key;
 }
 
@@ -139,6 +176,178 @@ function getConfiguredOpenAIKey(): string | undefined {
   return key;
 }
 
+function getGeminiModel(): string {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  return configured || SUPPORTED_GEMINI_MODELS[0];
+}
+
+function logAiEvent(payload: {
+  requestId: string;
+  endpoint: string;
+  provider: string;
+  model: string;
+  action: string;
+  durationMs: number;
+  httpStatus: number;
+  errorCode?: string;
+}): void {
+  const line = JSON.stringify({
+    event: 'ai_request',
+    timestamp: new Date().toISOString(),
+    ...payload,
+  });
+  if (payload.httpStatus >= 400) {
+    console.warn(line);
+  } else {
+    console.info(line);
+  }
+}
+
+function classifyAiError(err: unknown, providerLabel: string): ClassifiedAiError {
+  const raw = err instanceof Error ? err.message : String(err || 'AI request failed.');
+  const safe = redactSensitiveText(raw);
+  const statusFromErr =
+    err instanceof AiProviderError
+      ? err.status
+      : typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : undefined;
+  const codeFromErr = err instanceof AiProviderError ? err.code : undefined;
+
+  if (codeFromErr === 'AI_NOT_CONFIGURED' || safe === 'AI_NOT_CONFIGURED') {
+    return {
+      httpStatus: 503,
+      code: 'MISSING_PROVIDER_CONFIG',
+      message: `${providerLabel} is not configured on the server. Add the provider API key in Vercel Environment Variables and redeploy.`,
+    };
+  }
+  if (
+    codeFromErr === 'TIMEOUT' ||
+    safe.includes('AbortError') ||
+    safe.toLowerCase().includes('timed out') ||
+    safe.toLowerCase().includes('timeout')
+  ) {
+    return {
+      httpStatus: 504,
+      code: 'REQUEST_TIMEOUT',
+      message: `${providerLabel} request timed out. Try a shorter prompt or retry shortly.`,
+    };
+  }
+  if (
+    statusFromErr === 401 ||
+    safe.includes('API_KEY_INVALID') ||
+    safe.includes('invalid_api_key') ||
+    safe.includes('Incorrect API key') ||
+    safe.includes('401')
+  ) {
+    return {
+      httpStatus: 502,
+      code: 'INVALID_PROVIDER_CREDENTIALS',
+      message: `${providerLabel} credentials could not be verified. Check the API key configured in server environment variables.`,
+    };
+  }
+  if (statusFromErr === 403 || safe.includes('PERMISSION_DENIED')) {
+    return {
+      httpStatus: 403,
+      code: 'PERMISSION_DENIED',
+      message: `${providerLabel} denied access for this request or API key.`,
+    };
+  }
+  if (safe.toLowerCase().includes('insufficient_quota') || safe.toLowerCase().includes('quota exceeded')) {
+    return {
+      httpStatus: 429,
+      code: 'PROVIDER_QUOTA_EXCEEDED',
+      message: `${providerLabel} quota exceeded. Check billing or usage limits for this provider.`,
+    };
+  }
+  if (statusFromErr === 429 || safe.includes('RESOURCE_EXHAUSTED') || safe.includes('429')) {
+    return {
+      httpStatus: 429,
+      code: 'PROVIDER_RATE_LIMIT',
+      message: `${providerLabel} rate limit reached. Please wait a moment and try again.`,
+    };
+  }
+  if (
+    statusFromErr === 502 ||
+    statusFromErr === 503 ||
+    statusFromErr === 504 ||
+    safe.includes('UNAVAILABLE') ||
+    safe.includes('high demand') ||
+    safe.includes('overloaded') ||
+    safe.includes('ECONNREFUSED') ||
+    safe.includes('ENOTFOUND') ||
+    safe.includes('fetch failed')
+  ) {
+    return {
+      httpStatus: 503,
+      code: 'PROVIDER_UNAVAILABLE',
+      message: `${providerLabel} is temporarily unavailable or experiencing high demand. Please retry shortly.`,
+    };
+  }
+  if (
+    safe.toLowerCase().includes('empty response') ||
+    safe.toLowerCase().includes('unexpected end of json') ||
+    safe.toLowerCase().includes('invalid json')
+  ) {
+    return {
+      httpStatus: 502,
+      code: 'INVALID_SERVER_RESPONSE',
+      message: `${providerLabel} returned an unexpected or empty response.`,
+    };
+  }
+  return {
+    httpStatus: 502,
+    code: 'PROVIDER_UNAVAILABLE',
+    message: `${providerLabel} request failed. Please try again shortly.`,
+  };
+}
+
+function stripMarkdownCodeFence(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = stripMarkdownCodeFence(raw);
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      try {
+        const sliced = JSON.parse(cleaned.slice(first, last + 1));
+        return sliced && typeof sliced === 'object' && !Array.isArray(sliced)
+          ? (sliced as Record<string, unknown>)
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new AiProviderError(`${label} timed out after ${Math.round(ms / 1000)}s.`, { status: 504, code: 'TIMEOUT' }));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function isSafeRelativePath(p: string): boolean {
   if (!p || p.length > 240) return false;
   if (p.startsWith('/') || p.startsWith('\\') || p.includes('\0')) return false;
@@ -146,19 +355,72 @@ function isSafeRelativePath(p: string): boolean {
   return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..' && !seg.includes('\\'));
 }
 
+function parseProviderOutput(raw: string, model: string, provider: string): AIAssistOutput {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new AiProviderError('Empty response received from AI provider.', { status: 502 });
+  }
+  const parsed = extractJsonObject(trimmed);
+  if (!parsed) {
+    return {
+      summary: 'AI response',
+      explanation: trimmed,
+      model,
+      provider,
+    };
+  }
+
+  const rawFiles = Array.isArray(parsed.generatedFiles) ? parsed.generatedFiles : undefined;
+  const safeFiles = rawFiles
+    ? rawFiles
+        .filter(
+          (f): f is { path: string; content: string } =>
+            Boolean(f) &&
+            typeof f === 'object' &&
+            typeof (f as { path?: unknown }).path === 'string' &&
+            isSafeRelativePath((f as { path: string }).path) &&
+            typeof (f as { content?: unknown }).content === 'string'
+        )
+        .slice(0, 20)
+    : undefined;
+
+  const suggested =
+    typeof parsed.suggestedCode === 'string' && parsed.suggestedCode.trim().length > 0
+      ? parsed.suggestedCode
+      : undefined;
+
+  const notes = Array.isArray(parsed.notes)
+    ? parsed.notes.filter((n): n is string => typeof n === 'string').slice(0, 6)
+    : undefined;
+
+  return {
+    summary: typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : 'Analysis complete',
+    explanation: typeof parsed.explanation === 'string' ? parsed.explanation : '',
+    suggestedCode: suggested,
+    generatedFiles: safeFiles && safeFiles.length > 0 ? safeFiles : undefined,
+    notes: notes && notes.length > 0 ? notes : undefined,
+    model,
+    provider,
+  };
+}
+
 function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; userPrompt: string } {
   const isFullSite = input.action === 'generate-website';
   const systemInstruction = [
-    'You are CodeLab AI, a senior software engineering and security architect embedded inside a multi-language Web IDE.',
+    'You are CodeLab AI, a senior Python software engineering and security architect embedded inside a browser-based coding IDE.',
+    'Focus primarily on Python 3 development (PEP 8, type hints, docstrings, pytest/unittest, Pyodide compatibility) while also supporting coding-related HTML/CSS/JS/SQL UI components when explicitly requested.',
     'Be accurate, concise, security-conscious, and practical. Never invent APIs or pretend code ran when it did not.',
     isFullSite
-      ? 'Generate a complete, responsive, accessible multi-file web project inside `generatedFiles` (typically index.html, styles.css, app.js or React files). Every generated path must be a safe relative path.'
-      : 'When modifying, converting, or generating code for the active file, return clean, complete, production-ready code inside `suggestedCode` without markdown code fences inside the JSON string.',
+      ? 'Generate a complete, responsive, accessible multi-file web project inside `generatedFiles` (typically index.html, styles.css, app.js). Every generated path must be a safe relative path.'
+      : 'When modifying or generating code for the active file, return clean, complete, production-ready code inside `suggestedCode` without markdown code fences inside the JSON string.',
     input.action === 'generate-python'
       ? 'Write idiomatic PEP-8 Python 3 code compatible with standard library or Pyodide scientific wheels (numpy, pandas, matplotlib, sympy).'
       : '',
     input.action === 'debug-python'
-      ? 'Diagnose Python tracebacks, indentation issues, NameError/TypeError/ValueError, or Pyodide WASM constraints, explain the root cause clearly, and provide corrected Python 3 code in `suggestedCode`.'
+      ? 'Diagnose Python tracebacks, indentation issues, NameError/TypeError/ValueError/KeyError, or Pyodide WASM constraints, explain the root cause clearly, and provide corrected Python 3 code in `suggestedCode`.'
+      : '',
+    input.action === 'component'
+      ? 'Keep UI Component output strictly focused on clean, accessible coding-related developer interfaces.'
       : '',
     input.action === 'convert' && input.targetLanguage
       ? `Convert the provided code cleanly to idiomatic ${input.targetLanguage}, preserving behavior and edge-case handling, and place the full converted code in \`suggestedCode\`.`
@@ -192,15 +454,17 @@ function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; 
 
 class GeminiAIProvider implements AIProvider {
   readonly id = 'gemini';
-  readonly model = 'gemini-4-hydrogen';
+  get model(): string {
+    return getGeminiModel();
+  }
 
   isConfigured(): boolean {
     return Boolean(getConfiguredGeminiKey());
   }
 
-  async assist(input: AIAssistInput): Promise<AIAssistOutput> {
+  async generateJson(systemInstruction: string, userPrompt: string, schema: Record<string, unknown>, timeoutMs = 28_000): Promise<string> {
     const apiKey = getConfiguredGeminiKey();
-    if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
+    if (!apiKey) throw new AiProviderError('AI_NOT_CONFIGURED', { code: 'AI_NOT_CONFIGURED' });
 
     const ai = new GoogleGenAI({
       apiKey,
@@ -211,162 +475,190 @@ class GeminiAIProvider implements AIProvider {
       },
     });
 
-    const { systemInstruction, userPrompt } = buildAiPromptParts(input);
-
-    const response = await ai.models.generateContent({
-      model: this.model,
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: { type: Type.STRING },
-            explanation: { type: Type.STRING },
-            suggestedCode: { type: Type.STRING },
-            generatedFiles: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  path: { type: Type.STRING },
-                  content: { type: Type.STRING },
-                },
-                required: ['path', 'content'],
-              },
-            },
-            notes: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+    const activeModel = this.model;
+    const callOnce = async () => {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: activeModel,
+          input: userPrompt,
+          system_instruction: systemInstruction,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
           },
-          required: ['summary', 'explanation'],
-        },
-      },
-    });
-
-    const raw = (response.text ?? '').trim();
-    if (!raw) throw new Error('Empty response received from AI provider.');
-
-    let parsed: {
-      summary?: string;
-      explanation?: string;
-      suggestedCode?: string;
-      generatedFiles?: Array<{ path: string; content: string }>;
-      notes?: string[];
+        }),
+        timeoutMs,
+        'Google Gemini'
+      );
+      return (interaction.output_text ?? '').trim();
     };
+
     try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return {
-        summary: 'AI response',
-        explanation: raw,
-        model: this.model,
-        provider: this.id,
-      };
+      return await callOnce();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+      if (isTransient) {
+        await new Promise((r) => setTimeout(r, 800));
+        return await callOnce();
+      }
+      throw err;
     }
-
-    const safeFiles = Array.isArray(parsed.generatedFiles)
-      ? parsed.generatedFiles
-          .filter((f) => f && isSafeRelativePath(f.path) && typeof f.content === 'string')
-          .slice(0, 20)
-      : undefined;
-
-    return {
-      summary: parsed.summary || 'Analysis complete',
-      explanation: parsed.explanation || '',
-      suggestedCode:
-        parsed.suggestedCode && parsed.suggestedCode.trim().length > 0
-          ? parsed.suggestedCode
-          : undefined,
-      generatedFiles: safeFiles && safeFiles.length > 0 ? safeFiles : undefined,
-      notes: Array.isArray(parsed.notes) ? parsed.notes.slice(0, 6) : undefined,
-      model: this.model,
-      provider: this.id,
-    };
-  }
-}
-
-class OpenAICompatibleProvider implements AIProvider {
-  readonly id = 'openai';
-  readonly model = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
-
-  isConfigured(): boolean {
-    return Boolean(getConfiguredOpenAIKey());
   }
 
   async assist(input: AIAssistInput): Promise<AIAssistOutput> {
-    const apiKey = getConfiguredOpenAIKey();
-    if (!apiKey) throw new Error('AI_NOT_CONFIGURED');
-
-    const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
     const { systemInstruction, userPrompt } = buildAiPromptParts(input);
-
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: this.model,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: `${systemInstruction} Always respond with a JSON object containing keys: summary, explanation, optional suggestedCode, optional generatedFiles ([{path, content}]), optional notes ([string]).`,
+    const raw = await this.generateJson(systemInstruction, userPrompt, {
+      type: 'object',
+      properties: {
+        summary: { type: 'string' },
+        explanation: { type: 'string' },
+        suggestedCode: { type: 'string' },
+        generatedFiles: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              content: { type: 'string' },
+            },
+            required: ['path', 'content'],
           },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(30_000),
+        },
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+      required: ['summary', 'explanation'],
     });
+    return parseProviderOutput(raw, this.model, this.id);
+  }
+}
+
+class ChatCompletionsProvider implements AIProvider {
+  readonly id: string;
+  private readonly apiKeyGetter: () => string | undefined;
+  private readonly baseUrlGetter: () => string;
+  private readonly modelGetter: () => string;
+  private readonly label: string;
+
+  constructor(opts: {
+    id: string;
+    label: string;
+    apiKeyGetter: () => string | undefined;
+    baseUrlGetter: () => string;
+    modelGetter: () => string;
+  }) {
+    this.id = opts.id;
+    this.label = opts.label;
+    this.apiKeyGetter = opts.apiKeyGetter;
+    this.baseUrlGetter = opts.baseUrlGetter;
+    this.modelGetter = opts.modelGetter;
+  }
+
+  get model(): string {
+    return this.modelGetter();
+  }
+
+  isConfigured(): boolean {
+    return Boolean(this.apiKeyGetter());
+  }
+
+  async generateJson(systemInstruction: string, userPrompt: string, schemaHint: string, timeoutMs = 28_000): Promise<string> {
+    const apiKey = this.apiKeyGetter();
+    if (!apiKey) throw new AiProviderError('AI_NOT_CONFIGURED', { code: 'AI_NOT_CONFIGURED' });
+
+    const baseUrl = this.baseUrlGetter().replace(/\/+$/, '');
+    const activeModel = this.modelGetter();
+    let res: globalThis.Response;
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: activeModel,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content: `${systemInstruction} ${schemaHint}`,
+            },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Timeout') || msg.includes('Abort')) {
+        throw new AiProviderError(`${this.label} timed out.`, { status: 504, code: 'TIMEOUT' });
+      }
+      throw new AiProviderError(`${this.label} network error: ${redactSensitiveText(msg)}`, { status: 503 });
+    }
 
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      throw new Error(`OpenAI-compatible provider error (${res.status}): ${redactSensitiveText(txt.slice(0, 200))}`);
+      throw new AiProviderError(`${this.label} error (${res.status}): ${redactSensitiveText(txt.slice(0, 240))}`, {
+        status: res.status,
+      });
     }
 
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const raw = data.choices?.[0]?.message?.content?.trim() || '';
-    if (!raw) throw new Error('Empty response from OpenAI-compatible provider.');
+    if (!raw) throw new AiProviderError(`Empty response from ${this.label}.`, { status: 502 });
+    return raw;
+  }
 
-    const parsed = JSON.parse(raw) as {
-      summary?: string;
-      explanation?: string;
-      suggestedCode?: string;
-      generatedFiles?: Array<{ path: string; content: string }>;
-      notes?: string[];
-    };
-
-    const safeFiles = Array.isArray(parsed.generatedFiles)
-      ? parsed.generatedFiles
-          .filter((f) => f && isSafeRelativePath(f.path) && typeof f.content === 'string')
-          .slice(0, 20)
-      : undefined;
-
-    return {
-      summary: parsed.summary || 'Analysis complete',
-      explanation: parsed.explanation || '',
-      suggestedCode: parsed.suggestedCode?.trim() ? parsed.suggestedCode : undefined,
-      generatedFiles: safeFiles && safeFiles.length > 0 ? safeFiles : undefined,
-      notes: Array.isArray(parsed.notes) ? parsed.notes.slice(0, 6) : undefined,
-      model: this.model,
-      provider: this.id,
-    };
+  async assist(input: AIAssistInput): Promise<AIAssistOutput> {
+    const { systemInstruction, userPrompt } = buildAiPromptParts(input);
+    const raw = await this.generateJson(
+      systemInstruction,
+      userPrompt,
+      'Always respond with a valid JSON object containing keys: summary (string), explanation (string), optional suggestedCode (string), optional generatedFiles ([{path, content}]), optional notes ([string]).'
+    );
+    return parseProviderOutput(raw, this.model, this.id);
   }
 }
 
 const geminiProvider = new GeminiAIProvider();
-const openaiProvider = new OpenAICompatibleProvider();
+const deepseekProvider = new ChatCompletionsProvider({
+  id: 'deepseek',
+  label: 'DeepSeek',
+  apiKeyGetter: getConfiguredDeepSeekKey,
+  baseUrlGetter: () => process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com',
+  modelGetter: () => process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+});
+const openaiProvider = new ChatCompletionsProvider({
+  id: 'openai',
+  label: 'OpenAI-compatible provider',
+  apiKeyGetter: getConfiguredOpenAIKey,
+  baseUrlGetter: () => process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
+  modelGetter: () => process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+});
+
+function getProviderLabel(id: string): string {
+  if (id === 'gemini') return 'Google Gemini';
+  if (id === 'deepseek') return 'DeepSeek';
+  if (id === 'openai') return 'OpenAI-compatible provider';
+  return 'AI provider';
+}
 
 function selectAiProvider(requested?: string): AIProvider {
-  if (requested === 'openai' && openaiProvider.isConfigured()) return openaiProvider;
-  if (requested === 'gemini' && geminiProvider.isConfigured()) return geminiProvider;
+  // Never silently switch when the caller explicitly requests a specific provider.
+  if (requested === 'gemini') return geminiProvider;
+  if (requested === 'deepseek') return deepseekProvider;
+  if (requested === 'openai') return openaiProvider;
+
   if (geminiProvider.isConfigured()) return geminiProvider;
+  if (deepseekProvider.isConfigured()) return deepseekProvider;
   if (openaiProvider.isConfigured()) return openaiProvider;
   return geminiProvider;
 }
@@ -401,7 +693,7 @@ const AiAssistSchema = z.object({
   targetLanguage: z.string().max(40).optional(),
   fileName: z.string().max(160).optional(),
   errorMessage: z.string().max(4000).optional(),
-  provider: z.enum(['auto', 'gemini', 'openai']).optional(),
+  provider: z.enum(['auto', 'gemini', 'deepseek', 'openai']).optional(),
   projectFiles: z
     .array(
       z.object({
@@ -536,30 +828,78 @@ export async function createApp(): Promise<express.Express> {
 
   app.get('/api/ai/status', (_req: Request, res: Response) => {
     const primary = selectAiProvider();
+    const providers = [
+      { id: geminiProvider.id, configured: geminiProvider.isConfigured(), model: geminiProvider.model },
+      { id: deepseekProvider.id, configured: deepseekProvider.isConfigured(), model: deepseekProvider.model },
+      { id: openaiProvider.id, configured: openaiProvider.isConfigured(), model: openaiProvider.model },
+    ];
     res.json({
-      configured: geminiProvider.isConfigured() || openaiProvider.isConfigured(),
+      configured: providers.some((p) => p.configured),
       provider: primary.id,
       model: primary.model,
-      actions: [...ALLOWED_ACTIONS],
-      providers: [
-        { id: geminiProvider.id, configured: geminiProvider.isConfigured(), model: geminiProvider.model },
-        { id: openaiProvider.id, configured: openaiProvider.isConfigured(), model: openaiProvider.model },
-      ],
+      actions: ALLOWED_ACTIONS.filter((a) => a !== 'convert'),
+      providers,
+      envStatus: {
+        GEMINI_API_KEY: geminiProvider.isConfigured(),
+        DEEPSEEK_API_KEY: deepseekProvider.isConfigured(),
+        OPENAI_API_KEY: openaiProvider.isConfigured(),
+      },
     });
   });
 
   app.post('/api/ai/assist', async (req: Request, res: Response) => {
+    const requestId = crypto.randomUUID();
+    const startedAt = Date.now();
     const parsed = AiAssistSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid AI request payload.' });
+      const msg = parsed.error.issues[0]?.message || 'Invalid AI request payload.';
+      logAiEvent({
+        requestId,
+        endpoint: '/api/ai/assist',
+        provider: 'none',
+        model: 'none',
+        action: 'invalid',
+        durationMs: Date.now() - startedAt,
+        httpStatus: 400,
+        errorCode: 'INVALID_REQUEST',
+      });
+      res.status(400).json({
+        success: false,
+        error: msg,
+        code: 'INVALID_REQUEST',
+        details: { code: 'INVALID_REQUEST', message: msg, category: 'INVALID_REQUEST', requestId },
+      });
       return;
     }
 
     const provider = selectAiProvider(parsed.data.provider);
     if (!provider.isConfigured()) {
+      const isExplicit = parsed.data.provider && parsed.data.provider !== 'auto';
+      const label = getProviderLabel(provider.id);
+      const msg = isExplicit
+        ? `${label} is not configured on the server. Set its API key in Vercel Environment Variables and redeploy.`
+        : 'No server-side AI provider is currently configured. Set GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY in Vercel Environment Variables and redeploy. Local Python execution and developer tools continue to work.';
+      logAiEvent({
+        requestId,
+        endpoint: '/api/ai/assist',
+        provider: provider.id,
+        model: provider.model,
+        action: parsed.data.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: 503,
+        errorCode: 'MISSING_PROVIDER_CONFIG',
+      });
       res.status(503).json({
-        error:
-          'No server-side AI model is currently configured. Set GEMINI_API_KEY (or optional OPENAI_API_KEY) in server secrets to enable AI assistance. All editor, visual builder, database, quality scanner, and developer tools continue to work locally.',
+        success: false,
+        error: msg,
+        code: 'MISSING_PROVIDER_CONFIG',
+        details: {
+          code: 'MISSING_PROVIDER_CONFIG',
+          message: msg,
+          category: 'MISSING_PROVIDER_CONFIG',
+          requestId,
+          provider: provider.id,
+        },
       });
       return;
     }
@@ -575,32 +915,52 @@ export async function createApp(): Promise<express.Express> {
         errorMessage: parsed.data.errorMessage,
         projectFiles: parsed.data.projectFiles,
       });
-      res.json(result);
+      logAiEvent({
+        requestId,
+        endpoint: '/api/ai/assist',
+        provider: result.provider,
+        model: result.model,
+        action: parsed.data.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: 200,
+      });
+      res.json({
+        success: true,
+        requestId,
+        ...result,
+        data: {
+          content: result.explanation || result.summary,
+          ...result,
+        },
+      });
     } catch (err: unknown) {
-      const rawMsg = err instanceof Error ? err.message : 'AI request failed.';
-      const message = redactSensitiveText(rawMsg);
-      if (message === 'AI_NOT_CONFIGURED') {
-        res.status(503).json({ error: 'No server-side AI model is currently configured.' });
-        return;
-      }
-      const status =
-        message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
-          ? 429
-          : message.includes('403') || message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')
-            ? 502
-            : 500;
-      res.status(status).json({
-        error:
-          status === 429
-            ? 'AI rate or quota limit reached. Please try again shortly.'
-            : status === 502
-              ? 'Server AI credentials could not be verified. Check Settings > Secrets.'
-              : `AI request failed: ${message}`,
+      const classified = classifyAiError(err, getProviderLabel(provider.id));
+      logAiEvent({
+        requestId,
+        endpoint: '/api/ai/assist',
+        provider: provider.id,
+        model: provider.model,
+        action: parsed.data.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: classified.httpStatus,
+        errorCode: classified.code,
+      });
+      res.status(classified.httpStatus).json({
+        success: false,
+        error: classified.message,
+        code: classified.code,
+        details: {
+          code: classified.code,
+          message: classified.message,
+          category: classified.code,
+          requestId,
+          provider: provider.id,
+        },
       });
     }
   });
 
-  // --- CodeLab Academy Personal AI Tutor Endpoint (Gemini-backed, Server-Side Only) ---
+  // --- CodeLab Academy Personal AI Tutor Endpoint (Server-Side Only) ---
   const AcademyTutorSchema = z.object({
     action: z
       .enum([
@@ -623,29 +983,51 @@ export async function createApp(): Promise<express.Express> {
     errorMessage: z.string().max(3000).optional(),
     completedLessonsCount: z.number().int().min(0).max(500).optional(),
     revealSolution: z.boolean().optional(),
+    provider: z.enum(['auto', 'gemini', 'deepseek', 'openai']).optional(),
   });
 
   app.post('/api/academy/tutor', async (req: Request, res: Response) => {
+    const requestId = crypto.randomUUID();
+    const startedAt = Date.now();
     const parsed = AcademyTutorSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid tutor request.' });
-      return;
-    }
-
-    const geminiKey = getConfiguredGeminiKey();
-    const openaiKey = getConfiguredOpenAIKey();
-    if (!geminiKey && !openaiKey) {
-      res.status(503).json({
-        error:
-          'CodeLab Academy AI Tutor requires GEMINI_API_KEY (or optional OPENAI_API_KEY) configured in server secrets. Lessons, examples, progressive hints, and local runtimes work without an AI key.',
+      const msg = parsed.error.issues[0]?.message || 'Invalid tutor request.';
+      res.status(400).json({
+        success: false,
+        error: msg,
+        code: 'INVALID_REQUEST',
+        details: { code: 'INVALID_REQUEST', message: msg, category: 'INVALID_REQUEST', requestId },
       });
       return;
     }
 
     const input = parsed.data;
+    const provider = selectAiProvider(input.provider);
+    if (!provider.isConfigured()) {
+      const msg =
+        'CodeLab Academy AI Tutor requires GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY configured in server environment variables. Lessons, examples, and local Python execution continue to work.';
+      logAiEvent({
+        requestId,
+        endpoint: '/api/academy/tutor',
+        provider: provider.id,
+        model: provider.model,
+        action: input.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: 503,
+        errorCode: 'MISSING_PROVIDER_CONFIG',
+      });
+      res.status(503).json({
+        success: false,
+        error: msg,
+        code: 'MISSING_PROVIDER_CONFIG',
+        details: { code: 'MISSING_PROVIDER_CONFIG', message: msg, category: 'MISSING_PROVIDER_CONFIG', requestId },
+      });
+      return;
+    }
+
     const isHinglish = input.teachingLanguage === 'hinglish' || input.action === 'teach-hinglish';
     const systemInstruction = [
-      'You are CodeLab Academy Personal Tutor, a warm, patient, beginner-first programming mentor.',
+      'You are CodeLab Academy Personal Tutor, a warm, patient, beginner-first Python programming mentor.',
       isHinglish
         ? 'Teach primarily in natural conversational Hinglish (everyday Hindi words written clearly in the English/Roman script mixed with simple technical terms, e.g., "Variables ek box ki tarah hote hain jisme aap data store karte ho").'
         : 'Teach in clear, jargon-free, friendly English. Explain every technical word the first time it appears.',
@@ -653,7 +1035,7 @@ export async function createApp(): Promise<express.Express> {
       !input.revealSolution
         ? 'CRITICAL PEDAGOGICAL RULE: If the learner asks about an exercise or requests a hint (`give-hint`), guide them step by step with a small clue and a guiding question—do NOT dump the complete exercise solution immediately.'
         : 'The learner explicitly asked for a worked demonstration; explain why each step works clearly.',
-      'Never fabricate runtime execution results or pretend you ran C/C++/Java/PHP code locally.',
+      'Never fabricate runtime execution results.',
       'Return valid JSON matching the schema: { summary, explanation, analogy, guidingQuestion, hint, suggestedCode }.',
     ].join(' ');
 
@@ -672,75 +1054,83 @@ export async function createApp(): Promise<express.Express> {
       .join('\n\n');
 
     try {
-      if (geminiKey) {
-        const ai = new GoogleGenAI({
-          apiKey: geminiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-        });
-        const response = await Promise.race([
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: userPrompt,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  summary: { type: Type.STRING },
-                  explanation: { type: Type.STRING },
-                  analogy: { type: Type.STRING },
-                  guidingQuestion: { type: Type.STRING },
-                  hint: { type: Type.STRING },
-                  suggestedCode: { type: Type.STRING },
-                },
-                required: ['summary', 'explanation'],
-              },
-            },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('AI Tutor upstream request timed out.')), 20_000)
-          ),
-        ]);
-        const raw = (response.text ?? '').trim();
-        if (!raw) throw new Error('Empty tutor response.');
-        let obj: Record<string, unknown>;
-        try {
-          obj = JSON.parse(raw) as Record<string, unknown>;
-        } catch {
-          obj = { summary: 'Tutor guidance', explanation: raw };
-        }
-        res.json({
-          summary: typeof obj.summary === 'string' ? obj.summary : 'Tutor guidance',
-          explanation: typeof obj.explanation === 'string' ? obj.explanation : raw,
-          analogy: typeof obj.analogy === 'string' ? obj.analogy : undefined,
-          guidingQuestion: typeof obj.guidingQuestion === 'string' ? obj.guidingQuestion : undefined,
-          hint: typeof obj.hint === 'string' ? obj.hint : undefined,
-          suggestedCode: typeof obj.suggestedCode === 'string' ? obj.suggestedCode : undefined,
-          model: 'gemini-4-hydrogen',
-          provider: 'gemini',
-        });
-        return;
+      let raw: string;
+      if (provider instanceof GeminiAIProvider) {
+        raw = await provider.generateJson(systemInstruction, userPrompt, {
+          type: 'object',
+          properties: {
+            summary: { type: 'string' },
+            explanation: { type: 'string' },
+            analogy: { type: 'string' },
+            guidingQuestion: { type: 'string' },
+            hint: { type: 'string' },
+            suggestedCode: { type: 'string' },
+          },
+          required: ['summary', 'explanation'],
+        }, 24_000);
+      } else {
+        raw = await (provider as ChatCompletionsProvider).generateJson(
+          systemInstruction,
+          userPrompt,
+          'Respond strictly with a JSON object containing keys: summary, explanation, optional analogy, optional guidingQuestion, optional hint, optional suggestedCode.',
+          24_000
+        );
       }
 
-      const fallback = await openaiProvider.assist({
-        action: 'explain',
-        prompt: `${systemInstruction}\n\n${userPrompt}`,
-        code: input.code,
-        language: input.languageId,
-        errorMessage: input.errorMessage,
+      const obj = extractJsonObject(raw) || { summary: 'Tutor guidance', explanation: raw };
+      const payload = {
+        summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim() : 'Tutor guidance',
+        explanation: typeof obj.explanation === 'string' ? obj.explanation : raw,
+        analogy: typeof obj.analogy === 'string' && obj.analogy.trim() ? obj.analogy : undefined,
+        guidingQuestion:
+          typeof obj.guidingQuestion === 'string' && obj.guidingQuestion.trim()
+            ? obj.guidingQuestion
+            : undefined,
+        hint: typeof obj.hint === 'string' && obj.hint.trim() ? obj.hint : undefined,
+        suggestedCode:
+          typeof obj.suggestedCode === 'string' && obj.suggestedCode.trim() ? obj.suggestedCode : undefined,
+        model: provider.model,
+        provider: provider.id,
+      };
+      logAiEvent({
+        requestId,
+        endpoint: '/api/academy/tutor',
+        provider: provider.id,
+        model: provider.model,
+        action: input.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: 200,
       });
       res.json({
-        summary: fallback.summary,
-        explanation: fallback.explanation,
-        suggestedCode: fallback.suggestedCode,
-        model: fallback.model,
-        provider: fallback.provider,
+        success: true,
+        requestId,
+        ...payload,
+        data: { content: payload.explanation, ...payload },
       });
     } catch (err: unknown) {
-      const msg = redactSensitiveText(err instanceof Error ? err.message : 'Tutor request failed.');
-      const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') ? 429 : 500;
-      res.status(status).json({ error: `AI Tutor request failed: ${msg}` });
+      const classified = classifyAiError(err, getProviderLabel(provider.id));
+      logAiEvent({
+        requestId,
+        endpoint: '/api/academy/tutor',
+        provider: provider.id,
+        model: provider.model,
+        action: input.action,
+        durationMs: Date.now() - startedAt,
+        httpStatus: classified.httpStatus,
+        errorCode: classified.code,
+      });
+      res.status(classified.httpStatus).json({
+        success: false,
+        error: classified.message,
+        code: classified.code,
+        details: {
+          code: classified.code,
+          message: classified.message,
+          category: classified.code,
+          requestId,
+          provider: provider.id,
+        },
+      });
     }
   });
 
@@ -2018,7 +2408,31 @@ if (window.opener) {
   });
 
   app.use('/api', (_req: Request, res: Response) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
+    res.status(404).json({
+      success: false,
+      error: 'API endpoint not found.',
+      code: 'BACKEND_UNAVAILABLE',
+    });
+  });
+
+  // Global JSON error handler for API routes (prevents HTML/text error pages for malformed JSON or uncaught errors)
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const isSyntaxErr =
+      err instanceof SyntaxError &&
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      (err as { status?: number }).status === 400;
+    const status = isSyntaxErr ? 400 : 500;
+    const code = isSyntaxErr ? 'INVALID_REQUEST' : 'BACKEND_UNAVAILABLE';
+    const message = isSyntaxErr
+      ? 'Invalid JSON request body.'
+      : 'An unexpected server error occurred.';
+    res.status(status).json({
+      success: false,
+      error: message,
+      code,
+    });
   });
 
   return app;

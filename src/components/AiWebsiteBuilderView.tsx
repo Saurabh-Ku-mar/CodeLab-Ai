@@ -1,25 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Check, FileCode2, FolderPlus, Loader2, Sparkles, Wand2 } from 'lucide-react';
+import {
+  AI_ERROR_LABELS,
+  AiClientError,
+  fetchAiStatus,
+  requestAiAssist,
+  type AiAssistResult,
+  type AiProviderId,
+  type AiStatusResponse,
+} from '../lib/aiClient';
 import { detectLanguageFromPath } from '../lib/languages';
 import { useIdeStore } from '../store/useIdeStore';
 import type { Project, ProjectFile } from '../types/ide';
 import { AiAssistantPanel } from './AiAssistantPanel';
 
-interface AiStatusInfo {
-  configured: boolean;
-  provider: string;
-  model: string;
-  providers?: Array<{ id: string; configured: boolean; model: string }>;
-}
-
-interface GeneratedSiteResult {
-  summary: string;
-  explanation: string;
-  generatedFiles?: Array<{ path: string; content: string }>;
-  notes?: string[];
-  model: string;
-  provider: string;
-}
+type GeneratedSiteResult = AiAssistResult;
 
 export const AiWebsiteBuilderView: React.FC = () => {
   const activeProject = useIdeStore((s) => s.activeProject);
@@ -28,8 +23,8 @@ export const AiWebsiteBuilderView: React.FC = () => {
   const setActiveSection = useIdeStore((s) => s.setActiveSection);
 
   const [tab, setTab] = useState<'website' | 'assistant'>('website');
-  const [status, setStatus] = useState<AiStatusInfo | null>(null);
-  const [provider, setProvider] = useState<'auto' | 'gemini' | 'openai'>('auto');
+  const [status, setStatus] = useState<AiStatusResponse | null>(null);
+  const [provider, setProvider] = useState<AiProviderId>('auto');
   const [siteName, setSiteName] = useState('AI Generated Website');
   const [prompt, setPrompt] = useState(
     'Build a responsive SaaS landing page for a privacy-focused developer analytics platform with dark navy theme, feature grid, pricing toggle, and accessible contact form.'
@@ -41,12 +36,11 @@ export const AiWebsiteBuilderView: React.FC = () => {
   const [appliedNotice, setAppliedNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/ai/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: AiStatusInfo | null) => {
-        if (d) setStatus(d);
-      })
+    const controller = new AbortController();
+    fetchAiStatus(controller.signal)
+      .then((d) => setStatus(d))
       .catch(() => undefined);
+    return () => controller.abort();
   }, []);
 
   const handleGenerateSite = async (e: React.FormEvent) => {
@@ -58,26 +52,24 @@ export const AiWebsiteBuilderView: React.FC = () => {
     setAppliedNotice(null);
 
     try {
-      const res = await fetch('/api/ai/assist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'generate-website',
-          prompt: prompt.trim(),
-          provider,
-          projectFiles: activeProject?.files.slice(0, 6).map((f) => ({
-            path: f.path,
-            language: f.language,
-            content: f.content.slice(0, 2000),
-          })),
-        }),
+      const data = await requestAiAssist({
+        action: 'generate-website',
+        prompt: prompt.trim(),
+        provider,
+        projectFiles: activeProject?.files.slice(0, 6).map((f) => ({
+          path: f.path,
+          language: f.language,
+          content: f.content.slice(0, 2000),
+        })),
       });
-      const data = (await res.json()) as GeneratedSiteResult & { error?: string };
-      if (!res.ok) throw new Error(data.error || 'AI generation failed.');
       setResult(data);
       setSelectedPreviewPath(data.generatedFiles?.[0]?.path || '');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to reach AI endpoint.');
+      if (err instanceof AiClientError) {
+        setError(`${AI_ERROR_LABELS[err.category]}: ${err.message}`);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to reach AI endpoint.');
+      }
     } finally {
       setLoading(false);
     }
@@ -175,7 +167,7 @@ export const AiWebsiteBuilderView: React.FC = () => {
         <div className="space-y-5">
           {status && !status.configured && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
-              No server-side AI provider key is configured (<code className="font-mono">GEMINI_API_KEY</code> or optional <code className="font-mono">OPENAI_API_KEY</code>). Visual Builder, Templates, Code Editor, Python, and Quality Scanners remain fully available locally.
+              No server-side AI provider key is configured (<code className="font-mono">GEMINI_API_KEY</code>, <code className="font-mono">DEEPSEEK_API_KEY</code>, or <code className="font-mono">OPENAI_API_KEY</code>). Visual Builder, Templates, Code Editor, Python, and Quality Scanners remain fully available locally.
             </div>
           )}
 
@@ -196,11 +188,12 @@ export const AiWebsiteBuilderView: React.FC = () => {
                 <label className="mb-1 block font-medium">AI Provider Adapter</label>
                 <select
                   value={provider}
-                  onChange={(e) => setProvider(e.target.value as 'auto' | 'gemini' | 'openai')}
+                  onChange={(e) => setProvider(e.target.value as AiProviderId)}
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1E2D45] dark:bg-[#050B16]"
                 >
                   <option value="auto">Auto ({status?.model || 'default'})</option>
                   <option value="gemini">Google Gemini</option>
+                  <option value="deepseek">DeepSeek</option>
                   <option value="openai">OpenAI-Compatible</option>
                 </select>
               </div>
