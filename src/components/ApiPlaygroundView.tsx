@@ -273,7 +273,30 @@ export const ApiPlaygroundView: React.FC = () => {
               </button>
             </div>
           </div>
-          <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-cyan-200">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-cyan-600 dark:text-cyan-400">
+                Python (httpx / requests)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  createFile(
+                    'api_client.py',
+                    `import os\nimport requests\n\nURL = ${JSON.stringify(url)}\nHEADERS = ${JSON.stringify(headerRecord, null, 4)}\n${method !== 'GET' && body.trim() ? `PAYLOAD = ${JSON.stringify(body)}\n` : ''}\nresponse = requests.request(\n    method=${JSON.stringify(method)},\n    url=URL,\n    headers=HEADERS,\n${method !== 'GET' && body.trim() ? '    data=PAYLOAD,\n' : ''}    timeout=10,\n)\nresponse.raise_for_status()\nprint(response.status_code, response.text[:500])\n`
+                  );
+                  setActiveSection('playground');
+                }}
+                className="rounded border border-cyan-500/40 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-300"
+              >
+                Save api_client.py
+              </button>
+            </div>
+            <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-emerald-300">
+              {`import requests\n\nresp = requests.${method.toLowerCase()}(\n    ${JSON.stringify(url)},\n    headers=${JSON.stringify(headerRecord)},\n${method !== 'GET' && body.trim() ? `    data=${JSON.stringify(body)},\n` : ''}    timeout=10,\n)\nprint(resp.status_code, resp.text[:300])`}
+            </pre>
+          </div>
+          <pre className="max-h-32 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-cyan-200">
             {generatedFetchSnippet}
           </pre>
           <pre className="max-h-24 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-300">

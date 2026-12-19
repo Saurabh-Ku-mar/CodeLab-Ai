@@ -1,0 +1,17 @@
+{
+  "name": "CodeLab AI — Python Developer Ecosystem",
+  "short_name": "CodeLab AI",
+  "description": "Free bilingual Python Academy, browser Pyodide IDE, debugging lab, testing lab, SQLite lab, and developer workspace.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050B16",
+  "theme_color": "#050B16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

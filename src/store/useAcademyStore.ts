@@ -1,10 +1,10 @@
 import { create } from 'zustand';
-import { getLessonBySlug, isAcademyLanguageId } from '../data/academy';
+import { getAllPythonChapters, getChapterBySlug, isAcademyLanguageId } from '../data/academy';
 import { getSupabaseClient } from '../lib/supabase/client';
 import type { AcademyLanguageId, TeachingLanguage } from '../types/academy';
 import { useAuthStore } from './useAuthStore';
 
-const STORAGE_KEY = 'codelab_academy_progress_v1';
+const STORAGE_KEY = 'codelab_academy_progress_v2';
 
 export interface QuizScoreRecord {
   score: number;
@@ -12,10 +12,32 @@ export interface QuizScoreRecord {
   updatedAt: number;
 }
 
+export interface PythonSubmissionRecord {
+  id: string;
+  targetId: string;
+  kind: 'exercise' | 'practice' | 'daily' | 'test';
+  passed: boolean;
+  code: string;
+  outputPreview: string;
+  createdAt: number;
+}
+
+export interface ReminderPreferences {
+  enabled: boolean;
+  timeLocal: string; // HH:MM
+  days: string[]; // ['Mon', 'Tue', ...]
+  pushOptIn: boolean;
+  lastRemindedDate: string | null;
+}
+
 export interface AcademyProgressSnapshot {
   teachingLanguage: TeachingLanguage;
   activeLanguageId: AcademyLanguageId;
   activeLessonSlug: string;
+  revisionMode: boolean;
+  dailyTargetMinutes: number;
+  dailyLessonsGoal: number;
+  weeklyActivity: Record<string, number>;
   completedLessonIds: string[];
   completedExerciseIds: string[];
   solvedPracticeIds: string[];
@@ -24,6 +46,8 @@ export interface AcademyProgressSnapshot {
   projectChecklists: Record<string, boolean[]>;
   solvedDailyIds: string[];
   quizScores: Record<string, QuizScoreRecord>;
+  submissions: PythonSubmissionRecord[];
+  reminderPrefs: ReminderPreferences;
   streakDays: number;
   lastActiveDate: string | null;
   totalLearningSeconds: number;
@@ -40,10 +64,15 @@ export interface AcademyState extends AcademyProgressSnapshot {
 
   setTeachingLanguage: (lang: TeachingLanguage) => void;
   setActiveCourseLesson: (languageId: AcademyLanguageId, lessonSlug?: string) => void;
+  setRevisionMode: (enabled: boolean) => void;
+  setDailyGoals: (minutes: number, lessonsPerDay: number) => void;
+  updateReminderPrefs: (patch: Partial<ReminderPreferences>) => void;
+  isChapterUnlocked: (chapterNumber: number) => boolean;
   markLessonComplete: (lessonId: string) => void;
   recordQuizScore: (lessonId: string, score: number, total: number) => void;
   markExerciseComplete: (exerciseId: string) => void;
   recordPracticeAttempt: (practiceId: string, solved: boolean) => void;
+  recordSubmission: (entry: Omit<PythonSubmissionRecord, 'id' | 'createdAt'>) => void;
   toggleProjectStep: (projectId: string, stepIdx: number, totalSteps: number) => void;
   markProjectComplete: (projectId: string) => void;
   markDailyChallengeSolved: (challengeId: string) => void;
@@ -78,6 +107,16 @@ function computeNextStreak(
   return { streakDays: 1, lastActiveDate: today };
 }
 
+function bumpWeeklyActivity(prev: Record<string, number>, today: string): Record<string, number> {
+  const next = { ...prev, [today]: (prev[today] ?? 0) + 1 };
+  const cutoff = Date.now() - 35 * 86_400_000;
+  for (const key of Object.keys(next)) {
+    const ms = Date.parse(`${key}T00:00:00Z`);
+    if (Number.isFinite(ms) && ms < cutoff) delete next[key];
+  }
+  return next;
+}
+
 function computeUnlockedAchievements(snap: AcademyProgressSnapshot): string[] {
   const unlocked = new Set(snap.unlockedAchievementIds);
   if (snap.completedLessonIds.length >= 1) unlocked.add('first-lesson');
@@ -91,23 +130,31 @@ function computeUnlockedAchievements(snap: AcademyProgressSnapshot): string[] {
     unlocked.add('practice-solver');
   }
   if (snap.completedProjectIds.length >= 1) unlocked.add('project-builder');
-
-  const completedLanguages = new Set(
-    snap.completedLessonIds.map((id) => id.split(':')[0]).filter(Boolean)
-  );
-  if (completedLanguages.size >= 3) unlocked.add('polyglot-explorer');
-
+  if (snap.completedLessonIds.length >= 8) unlocked.add('stage-master');
   if (snap.solvedDailyIds.length >= 1 || snap.streakDays >= 2) {
     unlocked.add('daily-streak');
   }
   return Array.from(unlocked);
 }
 
+const DEFAULT_REMINDERS: ReminderPreferences = {
+  enabled: false,
+  timeLocal: '19:00',
+  days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+  pushOptIn: false,
+  lastRemindedDate: null,
+};
+
 function createInitialSnapshot(): AcademyProgressSnapshot {
+  const firstSlug = getAllPythonChapters()[0]?.slug ?? 'what-is-python-and-print';
   return {
     teachingLanguage: 'en',
     activeLanguageId: 'python',
-    activeLessonSlug: 'what-is-python-and-print',
+    activeLessonSlug: firstSlug,
+    revisionMode: false,
+    dailyTargetMinutes: 30,
+    dailyLessonsGoal: 1,
+    weeklyActivity: {},
     completedLessonIds: [],
     completedExerciseIds: [],
     solvedPracticeIds: [],
@@ -116,6 +163,8 @@ function createInitialSnapshot(): AcademyProgressSnapshot {
     projectChecklists: {},
     solvedDailyIds: [],
     quizScores: {},
+    submissions: [],
+    reminderPrefs: { ...DEFAULT_REMINDERS },
     streakDays: 0,
     lastActiveDate: null,
     totalLearningSeconds: 0,
@@ -128,20 +177,38 @@ function loadFromLocalStorage(): AcademyProgressSnapshot {
   const fallback = createInitialSnapshot();
   if (typeof window === 'undefined' || !window.localStorage) return fallback;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem('codelab_academy_progress_v1');
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<AcademyProgressSnapshot>;
-    const langId =
-      parsed.activeLanguageId && isAcademyLanguageId(parsed.activeLanguageId)
-        ? parsed.activeLanguageId
-        : fallback.activeLanguageId;
-    const validLesson = getLessonBySlug(langId, parsed.activeLessonSlug);
+    const validLesson = getChapterBySlug(parsed.activeLessonSlug);
     return {
       teachingLanguage: parsed.teachingLanguage === 'hinglish' ? 'hinglish' : 'en',
-      activeLanguageId: langId,
+      activeLanguageId:
+        parsed.activeLanguageId && isAcademyLanguageId(parsed.activeLanguageId)
+          ? parsed.activeLanguageId
+          : 'python',
       activeLessonSlug: validLesson?.slug || fallback.activeLessonSlug,
-      completedLessonIds: Array.isArray(parsed.completedLessonIds) ? parsed.completedLessonIds : [],
-      completedExerciseIds: Array.isArray(parsed.completedExerciseIds) ? parsed.completedExerciseIds : [],
+      revisionMode: Boolean(parsed.revisionMode),
+      dailyTargetMinutes:
+        typeof parsed.dailyTargetMinutes === 'number' && parsed.dailyTargetMinutes >= 5
+          ? parsed.dailyTargetMinutes
+          : 30,
+      dailyLessonsGoal:
+        typeof parsed.dailyLessonsGoal === 'number' && parsed.dailyLessonsGoal >= 1
+          ? parsed.dailyLessonsGoal
+          : 1,
+      weeklyActivity:
+        parsed.weeklyActivity && typeof parsed.weeklyActivity === 'object'
+          ? parsed.weeklyActivity
+          : {},
+      completedLessonIds: Array.isArray(parsed.completedLessonIds)
+        ? parsed.completedLessonIds.filter((id) => id.startsWith('python:'))
+        : [],
+      completedExerciseIds: Array.isArray(parsed.completedExerciseIds)
+        ? parsed.completedExerciseIds.filter((id) => id.startsWith('python:'))
+        : [],
       solvedPracticeIds: Array.isArray(parsed.solvedPracticeIds) ? parsed.solvedPracticeIds : [],
       practiceAttempts:
         parsed.practiceAttempts && typeof parsed.practiceAttempts === 'object'
@@ -155,6 +222,11 @@ function loadFromLocalStorage(): AcademyProgressSnapshot {
       solvedDailyIds: Array.isArray(parsed.solvedDailyIds) ? parsed.solvedDailyIds : [],
       quizScores:
         parsed.quizScores && typeof parsed.quizScores === 'object' ? parsed.quizScores : {},
+      submissions: Array.isArray(parsed.submissions) ? parsed.submissions.slice(0, 50) : [],
+      reminderPrefs:
+        parsed.reminderPrefs && typeof parsed.reminderPrefs === 'object'
+          ? { ...DEFAULT_REMINDERS, ...parsed.reminderPrefs }
+          : { ...DEFAULT_REMINDERS },
       streakDays: typeof parsed.streakDays === 'number' ? parsed.streakDays : 0,
       lastActiveDate: typeof parsed.lastActiveDate === 'string' ? parsed.lastActiveDate : null,
       totalLearningSeconds:
@@ -183,6 +255,10 @@ function extractSnapshot(state: AcademyState): AcademyProgressSnapshot {
     teachingLanguage: state.teachingLanguage,
     activeLanguageId: state.activeLanguageId,
     activeLessonSlug: state.activeLessonSlug,
+    revisionMode: state.revisionMode,
+    dailyTargetMinutes: state.dailyTargetMinutes,
+    dailyLessonsGoal: state.dailyLessonsGoal,
+    weeklyActivity: state.weeklyActivity,
     completedLessonIds: state.completedLessonIds,
     completedExerciseIds: state.completedExerciseIds,
     solvedPracticeIds: state.solvedPracticeIds,
@@ -191,6 +267,8 @@ function extractSnapshot(state: AcademyState): AcademyProgressSnapshot {
     projectChecklists: state.projectChecklists,
     solvedDailyIds: state.solvedDailyIds,
     quizScores: state.quizScores,
+    submissions: state.submissions,
+    reminderPrefs: state.reminderPrefs,
     streakDays: state.streakDays,
     lastActiveDate: state.lastActiveDate,
     totalLearningSeconds: state.totalLearningSeconds,
@@ -199,12 +277,6 @@ function extractSnapshot(state: AcademyState): AcademyProgressSnapshot {
   };
 }
 
-/**
- * Non-destructive conflict resolution merge between local guest progress and remote Supabase row:
- * - Set-union on completed lessons, exercises, practice problems, projects, daily challenges, achievements.
- * - Highest score or newest timestamp wins for quizScores.
- * - Newest `updatedAt` decides active teachingLanguage / activeLanguageId / activeLessonSlug.
- */
 export function mergeAcademySnapshots(
   local: AcademyProgressSnapshot,
   remote: Partial<AcademyProgressSnapshot> & { updatedAt: number }
@@ -236,16 +308,29 @@ export function mergeAcademySnapshots(
     }
   }
 
+  const mergedWeekly: Record<string, number> = { ...local.weeklyActivity };
+  if (remote.weeklyActivity) {
+    for (const [day, count] of Object.entries(remote.weeklyActivity)) {
+      mergedWeekly[day] = Math.max(mergedWeekly[day] ?? 0, count);
+    }
+  }
+
   const merged: AcademyProgressSnapshot = {
     teachingLanguage: remoteIsNewer
       ? remote.teachingLanguage ?? local.teachingLanguage
       : local.teachingLanguage,
-    activeLanguageId: remoteIsNewer
-      ? remote.activeLanguageId ?? local.activeLanguageId
-      : local.activeLanguageId,
+    activeLanguageId: 'python',
     activeLessonSlug: remoteIsNewer
       ? remote.activeLessonSlug ?? local.activeLessonSlug
       : local.activeLessonSlug,
+    revisionMode: remoteIsNewer ? remote.revisionMode ?? local.revisionMode : local.revisionMode,
+    dailyTargetMinutes: remoteIsNewer
+      ? remote.dailyTargetMinutes ?? local.dailyTargetMinutes
+      : local.dailyTargetMinutes,
+    dailyLessonsGoal: remoteIsNewer
+      ? remote.dailyLessonsGoal ?? local.dailyLessonsGoal
+      : local.dailyLessonsGoal,
+    weeklyActivity: mergedWeekly,
     completedLessonIds: Array.from(
       new Set([...local.completedLessonIds, ...(remote.completedLessonIds ?? [])])
     ),
@@ -262,6 +347,8 @@ export function mergeAcademySnapshots(
     projectChecklists: mergedChecklists,
     solvedDailyIds: Array.from(new Set([...local.solvedDailyIds, ...(remote.solvedDailyIds ?? [])])),
     quizScores: mergedQuizScores,
+    submissions: local.submissions,
+    reminderPrefs: local.reminderPrefs,
     streakDays: Math.max(local.streakDays, remote.streakDays ?? 0),
     lastActiveDate:
       !local.lastActiveDate || (remote.lastActiveDate && remote.lastActiveDate > local.lastActiveDate)
@@ -294,7 +381,6 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
     };
     saveToLocalStorage(next);
     set(next);
-    // Fire background sync if signed in
     if (useAuthStore.getState().user && getSupabaseClient()) {
       void get().syncWithCloud();
     }
@@ -309,30 +395,54 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
     tutorInitialPrompt: null,
 
     setTeachingLanguage: (lang) =>
-      commit((s) => ({
-        ...s,
-        teachingLanguage: lang,
-      })),
+      commit((s) => ({ ...s, teachingLanguage: lang })),
 
-    setActiveCourseLesson: (languageId, lessonSlug) =>
+    setActiveCourseLesson: (_languageId, lessonSlug) =>
       commit((s) => {
-        const lesson = getLessonBySlug(languageId, lessonSlug);
+        const lesson = getChapterBySlug(lessonSlug);
         return {
           ...s,
-          activeLanguageId: languageId,
+          activeLanguageId: 'python',
           activeLessonSlug: lesson?.slug || s.activeLessonSlug,
         };
       }),
 
+    setRevisionMode: (enabled) =>
+      commit((s) => ({ ...s, revisionMode: enabled })),
+
+    setDailyGoals: (minutes, lessonsPerDay) =>
+      commit((s) => ({
+        ...s,
+        dailyTargetMinutes: Math.max(5, Math.min(240, minutes)),
+        dailyLessonsGoal: Math.max(1, Math.min(10, lessonsPerDay)),
+      })),
+
+    updateReminderPrefs: (patch) =>
+      commit((s) => ({
+        ...s,
+        reminderPrefs: { ...s.reminderPrefs, ...patch },
+      })),
+
+    isChapterUnlocked: (chapterNumber) => {
+      const state = get();
+      if (state.revisionMode || chapterNumber <= 1) return true;
+      const chapters = getAllPythonChapters();
+      const prev = chapters.find((ch) => ch.chapterNumber === chapterNumber - 1);
+      if (!prev) return true;
+      return state.completedLessonIds.includes(prev.id);
+    },
+
     markLessonComplete: (lessonId) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         const completedLessonIds = s.completedLessonIds.includes(lessonId)
           ? s.completedLessonIds
           : [...s.completedLessonIds, lessonId];
         return {
           ...s,
           completedLessonIds,
+          weeklyActivity: bumpWeeklyActivity(s.weeklyActivity, today),
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
@@ -340,7 +450,8 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
 
     recordQuizScore: (lessonId, score, total) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         const prev = s.quizScores[lessonId];
         return {
           ...s,
@@ -352,6 +463,7 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
               updatedAt: Date.now(),
             },
           },
+          weeklyActivity: bumpWeeklyActivity(s.weeklyActivity, today),
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
@@ -359,12 +471,14 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
 
     markExerciseComplete: (exerciseId) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         return {
           ...s,
           completedExerciseIds: s.completedExerciseIds.includes(exerciseId)
             ? s.completedExerciseIds
             : [...s.completedExerciseIds, exerciseId],
+          weeklyActivity: bumpWeeklyActivity(s.weeklyActivity, today),
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
@@ -372,7 +486,8 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
 
     recordPracticeAttempt: (practiceId, solved) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         return {
           ...s,
           practiceAttempts: {
@@ -383,10 +498,24 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
             solved && !s.solvedPracticeIds.includes(practiceId)
               ? [...s.solvedPracticeIds, practiceId]
               : s.solvedPracticeIds,
+          weeklyActivity: solved ? bumpWeeklyActivity(s.weeklyActivity, today) : s.weeklyActivity,
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
       }),
+
+    recordSubmission: (entry) =>
+      commit((s) => ({
+        ...s,
+        submissions: [
+          {
+            ...entry,
+            id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            createdAt: Date.now(),
+          },
+          ...s.submissions,
+        ].slice(0, 50),
+      })),
 
     toggleProjectStep: (projectId, stepIdx, totalSteps) =>
       commit((s) => {
@@ -396,21 +525,20 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
         );
         return {
           ...s,
-          projectChecklists: {
-            ...s.projectChecklists,
-            [projectId]: nextArr,
-          },
+          projectChecklists: { ...s.projectChecklists, [projectId]: nextArr },
         };
       }),
 
     markProjectComplete: (projectId) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         return {
           ...s,
           completedProjectIds: s.completedProjectIds.includes(projectId)
             ? s.completedProjectIds
             : [...s.completedProjectIds, projectId],
+          weeklyActivity: bumpWeeklyActivity(s.weeklyActivity, today),
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
@@ -418,12 +546,14 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
 
     markDailyChallengeSolved: (challengeId) =>
       commit((s) => {
-        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, getTodayIsoDate());
+        const today = getTodayIsoDate();
+        const streak = computeNextStreak(s.streakDays, s.lastActiveDate, today);
         return {
           ...s,
           solvedDailyIds: s.solvedDailyIds.includes(challengeId)
             ? s.solvedDailyIds
             : [...s.solvedDailyIds, challengeId],
+          weeklyActivity: bumpWeeklyActivity(s.weeklyActivity, today),
           streakDays: streak.streakDays,
           lastActiveDate: streak.lastActiveDate,
         };
@@ -463,9 +593,7 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
           .eq('user_id', user.id)
           .maybeSingle();
 
-        if (readErr) {
-          throw readErr;
-        }
+        if (readErr) throw readErr;
 
         let merged = local;
         if (remoteRow) {
@@ -474,11 +602,7 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
             typeof row.updated_at === 'string' ? Date.parse(row.updated_at) || 0 : 0;
           merged = mergeAcademySnapshots(local, {
             teachingLanguage: row.teaching_language === 'hinglish' ? 'hinglish' : 'en',
-            activeLanguageId:
-              typeof row.active_language_id === 'string' &&
-              isAcademyLanguageId(row.active_language_id)
-                ? row.active_language_id
-                : local.activeLanguageId,
+            activeLanguageId: 'python',
             activeLessonSlug:
               typeof row.active_lesson_slug === 'string'
                 ? row.active_lesson_slug
@@ -517,7 +641,7 @@ export const useAcademyStore = create<AcademyState>((set, get) => {
         const { error: upsertErr } = await client.from('academy_user_progress').upsert({
           user_id: user.id,
           teaching_language: merged.teachingLanguage,
-          active_language_id: merged.activeLanguageId,
+          active_language_id: 'python',
           active_lesson_slug: merged.activeLessonSlug,
           completed_lesson_ids: merged.completedLessonIds,
           completed_exercise_ids: merged.completedExerciseIds,

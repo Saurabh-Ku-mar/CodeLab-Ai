@@ -23,12 +23,12 @@ const DB_VERSION = 1;
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
-  editorEngine: 'codemirror',
+  editorEngine: 'monaco',
   fontSize: 14,
-  tabSize: 2,
+  tabSize: 4,
   wordWrap: false,
   lineNumbers: true,
-  autoRun: true,
+  autoRun: false,
   autoRunDelayMs: 450,
   autoSave: true,
   formatOnSave: false,

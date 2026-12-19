@@ -1,17 +1,15 @@
 import type { SupportedLanguage } from './ide';
 
-export type AcademyLanguageId =
-  | 'python'
-  | 'javascript'
-  | 'typescript'
-  | 'html'
-  | 'css'
-  | 'c'
-  | 'cpp'
-  | 'java'
-  | 'php';
+export type AcademyLanguageId = 'python';
 
 export type TeachingLanguage = 'en' | 'hinglish';
+
+export type AcademyStage =
+  | 'Beginner'
+  | 'Intermediate'
+  | 'Advanced'
+  | 'Professional'
+  | 'Projects';
 
 export type AcademyDifficulty = 'Beginner' | 'Intermediate' | 'Advanced';
 
@@ -25,14 +23,13 @@ export type AcademyExerciseType =
 export type VisualConceptKind =
   | 'memory-box'
   | 'flow-steps'
-  | 'dom-tree'
-  | 'box-model'
-  | 'type-guard'
   | 'oop-blueprint'
-  | 'request-cycle';
+  | 'request-cycle'
+  | 'type-guard';
 
 export interface BilingualText {
   en: string;
+  /** Hindi / Hinglish learner-friendly explanation */
   hinglish: string;
 }
 
@@ -97,7 +94,9 @@ export interface LessonQuizQuestion {
 
 export interface AcademyLesson {
   id: string;
-  languageId: AcademyLanguageId;
+  languageId: 'python';
+  stage: AcademyStage;
+  chapterNumber: number;
   moduleId: string;
   moduleTitle: string;
   order: number;
@@ -106,47 +105,35 @@ export interface AcademyLesson {
   estimatedMinutes: number;
   difficulty: AcademyDifficulty;
 
-  // 1. Lesson title & estimated time -> above
-  // 2. Simple introduction ("What will I learn?")
   intro: BilingualText;
-  // 3. Learning objectives (bullet points)
   objectives: BilingualText[];
-  // 4. Plain-English + Hinglish explanation
   explanation: BilingualText;
-  // 5. Real-world analogy
   analogy: BilingualText;
-  // 6. Visual diagram or concept block
   visualConcept: VisualConceptBlock;
-  // 7. Syntax demonstration
   syntaxDemo: {
     label: string;
     code: string;
     notes: BilingualText;
   };
-  // 8. Working code example (editable + runnable)
   workingExample: {
     fileName: string;
     code: string;
     stdin?: string;
     expectedOutput: string;
   };
-  // 9. Line-by-line code breakdown
   lineByLine: LineByLineItem[];
-  // 10-12. Guided try-it exercise, hints, hidden-until-requested solution
   exercise: LessonExercise;
-  // 13. Common mistakes & error guide
   commonMistakes: CommonMistakeItem[];
-  // 14. Mini quiz (3-5 questions)
   quiz: LessonQuizQuestion[];
-  // 15. Lesson summary
+  assessmentPrompt: BilingualText;
   summary: BilingualText;
-  // 16. Next lesson link
   nextLessonSlug: string | null;
 }
 
 export interface AcademyModule {
   id: string;
-  languageId: AcademyLanguageId;
+  languageId: 'python';
+  stage: AcademyStage;
   order: number;
   title: string;
   summary: BilingualText;
@@ -154,7 +141,7 @@ export interface AcademyModule {
 }
 
 export interface AcademyCourse {
-  id: AcademyLanguageId;
+  id: 'python';
   title: string;
   tagline: BilingualText;
   level: AcademyDifficulty;
@@ -169,7 +156,7 @@ export interface AcademyCourse {
 
 export interface AcademyPracticeItem {
   id: string;
-  languageId: AcademyLanguageId;
+  languageId: 'python';
   difficulty: AcademyDifficulty;
   type: AcademyExerciseType;
   topic: string;
@@ -195,7 +182,7 @@ export interface AcademyProjectFile {
 
 export interface AcademyGuidedProject {
   id: string;
-  languageId: AcademyLanguageId;
+  languageId: 'python';
   difficulty: AcademyDifficulty;
   title: string;
   estimatedMinutes: number;
@@ -211,7 +198,7 @@ export interface AcademyGuidedProject {
 export interface AcademyDailyChallenge {
   id: string;
   title: string;
-  languageId: AcademyLanguageId;
+  languageId: 'python';
   difficulty: AcademyDifficulty;
   prompt: BilingualText;
   starterCode: string;

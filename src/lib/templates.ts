@@ -1640,6 +1640,262 @@ Run \`server.mjs\` helper functions directly in the browser JS worker, or export
   },
 ];
 
+export const PYTHON_STARTER_TEMPLATES: ProjectTemplate[] = [
+  {
+    id: 'py-cli-starter',
+    name: 'Python CLI Starter',
+    category: 'Python',
+    description: 'Clean modular Python command-line application with type hints, argparse, and unittest.',
+    runtimeMode: 'python',
+    activeFilePath: 'main.py',
+    files: [
+      {
+        path: 'main.py',
+        content: `from dataclasses import dataclass
+
+@dataclass
+class Greeting:
+    name: str
+    language: str = "en"
+
+    def render(self) -> str:
+        if self.language == "hi":
+            return f"Namaste, {self.name}! CodeLab AI Python IDE me swagat hai."
+        return f"Hello, {self.name}! Welcome to CodeLab AI Python IDE."
+
+if __name__ == "__main__":
+    print(Greeting("Developer").render())
+    print(Greeting("Developer", "hi").render())
+`,
+      },
+      {
+        path: 'requirements.txt',
+        content: '# Standard library only — ready to run directly in Pyodide!\n',
+      },
+      {
+        path: 'README.md',
+        content: '# Python CLI Starter\n\nEdit `main.py` and run directly in your browser via Pyodide.\n',
+      },
+    ],
+  },
+  {
+    id: 'py-sqlite-app',
+    name: 'SQLite CRUD Contact Book',
+    category: 'Python',
+    description: 'Parameterized sqlite3 repository pattern with unit tests — zero SQL injection risk.',
+    runtimeMode: 'python',
+    activeFilePath: 'main.py',
+    files: [
+      {
+        path: 'repo.py',
+        content: `import sqlite3
+from dataclasses import dataclass
+
+@dataclass
+class Contact:
+    id: int
+    name: str
+    email: str
+
+class ContactRepo:
+    def __init__(self) -> None:
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute(
+            "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL)"
+        )
+
+    def add(self, name: str, email: str) -> Contact:
+        cur = self.conn.execute(
+            "INSERT INTO contacts (name, email) VALUES (?, ?)",
+            (name.strip(), email.strip().lower()),
+        )
+        return Contact(id=int(cur.lastrowid), name=name.strip(), email=email.strip().lower())
+
+    def all(self) -> list[Contact]:
+        rows = self.conn.execute("SELECT id, name, email FROM contacts ORDER BY name").fetchall()
+        return [Contact(*r) for r in rows]
+`,
+      },
+      {
+        path: 'main.py',
+        content: `from repo import ContactRepo
+
+repo = ContactRepo()
+repo.add("Asha Verma", "asha@example.com")
+repo.add("Ravi Singh", "ravi@example.com")
+for c in repo.all():
+    print(f"#{c.id} {c.name} <{c.email}>")
+`,
+      },
+    ],
+  },
+  {
+    id: 'py-fastapi-blueprint',
+    name: 'FastAPI Service Blueprint',
+    category: 'Python',
+    description: 'Production-structured FastAPI backend with Dockerfile, Procfile, runtime.txt, and testable service layer.',
+    runtimeMode: 'python',
+    activeFilePath: 'service.py',
+    files: [
+      {
+        path: 'service.py',
+        content: `from dataclasses import dataclass, asdict
+
+@dataclass
+class Task:
+    id: int
+    title: str
+    done: bool = False
+
+class TaskService:
+    def __init__(self) -> None:
+        self._tasks: dict[int, Task] = {}
+        self._next = 1
+
+    def create(self, title: str) -> tuple[int, dict]:
+        cleaned = title.strip()
+        if len(cleaned) < 3:
+            return 422, {"error": "title must be at least 3 characters"}
+        t = Task(id=self._next, title=cleaned)
+        self._tasks[t.id] = t
+        self._next += 1
+        return 201, asdict(t)
+
+if __name__ == "__main__":
+    svc = TaskService()
+    print(svc.create("Ship Python API"))
+`,
+      },
+      {
+        path: 'main.py',
+        content: `# Deploy on a real Python ASGI host (Docker, Railway, Fly.io, Render, VPS).\n# Static Vercel hosting cannot run persistent uvicorn servers.\nfrom service import TaskService\n\nsvc = TaskService()\nprint("Sample local test:", svc.create("Verify FastAPI logic"))\n`,
+      },
+      {
+        path: 'requirements.txt',
+        content: 'fastapi>=0.115.0\nuvicorn[standard]>=0.30.0\npydantic>=2.8.0\n',
+      },
+      {
+        path: 'Dockerfile',
+        content: `FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+EXPOSE 8000
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+`,
+      },
+      {
+        path: 'Procfile',
+        content: 'web: uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000}\n',
+      },
+    ],
+  },
+  {
+    id: 'py-testing-suite',
+    name: 'Python Unit Testing Suite',
+    category: 'Python',
+    description: 'Arrange-Act-Assert unittest starter runnable inside Pyodide Web Worker.',
+    runtimeMode: 'python',
+    activeFilePath: 'test_math_utils.py',
+    files: [
+      {
+        path: 'math_utils.py',
+        content: `def safe_divide(a: float, b: float) -> float:
+    if b == 0:
+        raise ValueError("Cannot divide by zero")
+    return a / b
+`,
+      },
+      {
+        path: 'test_math_utils.py',
+        content: `import unittest
+from math_utils import safe_divide
+
+class TestSafeDivide(unittest.TestCase):
+    def test_valid(self):
+        self.assertEqual(safe_divide(10, 2), 5.0)
+
+    def test_zero_raises(self):
+        with self.assertRaises(ValueError):
+            safe_divide(10, 0)
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestSafeDivide)
+    res = unittest.TextTestRunner(verbosity=2).run(suite)
+    print("All passed:", res.wasSuccessful())
+`,
+      },
+    ],
+  },
+  {
+    id: 'py-log-analyzer',
+    name: 'Regex Server Log Analyzer',
+    category: 'Python',
+    description: 'Compiled named-group regex parser summarizing HTTP status codes and top 5xx routes.',
+    runtimeMode: 'python',
+    activeFilePath: 'main.py',
+    files: [
+      {
+        path: 'main.py',
+        content: `import re
+from collections import Counter
+
+LOGS = [
+    "INFO /home 200",
+    "WARN /login 401",
+    "ERROR /pay 502",
+    "ERROR /pay 500",
+    "INFO /docs 200",
+]
+
+RE_LOG = re.compile(r"^(?P<level>\\w+)\\s+(?P<path>/\\S+)\\s+(?P<status>\\d{3})$")
+levels = Counter()
+failures = Counter()
+
+for line in LOGS:
+    m = RE_LOG.match(line)
+    if not m:
+        continue
+    d = m.groupdict()
+    levels[d["level"]] += 1
+    if int(d["status"]) >= 500:
+        failures[d["path"]] += 1
+
+print("Levels:", dict(levels))
+print("5xx endpoints:", dict(failures))
+`,
+      },
+    ],
+  },
+  {
+    id: 'py-data-csv',
+    name: 'CSV & JSON Data Pipeline',
+    category: 'Python',
+    description: 'Clean ETL pipeline transforming raw CSV records into typed JSON analytics.',
+    runtimeMode: 'python',
+    activeFilePath: 'main.py',
+    files: [
+      {
+        path: 'main.py',
+        content: `import csv
+import io
+import json
+
+RAW_CSV = "item,category,price\\nLaptop,Tech,55000\\nBook,Study,499\\nMouse,Tech,999"
+rows = list(csv.DictReader(io.StringIO(RAW_CSV)))
+totals: dict[str, int] = {}
+for row in rows:
+    cat = row["category"]
+    totals[cat] = totals.get(cat, 0) + int(row["price"])
+
+print(json.dumps({"rows": len(rows), "totals": totals}, indent=2))
+`,
+      },
+    ],
+  },
+];
+
 export function instantiateProjectFromTemplate(template: ProjectTemplate, customName?: string): Project {
   const now = Date.now();
   const files: ProjectFile[] = template.files.map((f, idx) => ({

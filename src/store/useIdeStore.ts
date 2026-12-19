@@ -241,7 +241,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
 
     if (projects.length === 0) {
-      const defaultProj = instantiateProjectFromTemplate(PROJECT_TEMPLATES[0], 'My First Web Project');
+      const pyTpl = PROJECT_TEMPLATES.find((t) => t.runtimeMode === 'python') ?? PROJECT_TEMPLATES[0];
+      const defaultProj = instantiateProjectFromTemplate(pyTpl, 'My Python Workspace');
       await dbSaveProject(defaultProj);
       projects = [defaultProj];
     }

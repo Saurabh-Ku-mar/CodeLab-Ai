@@ -1948,6 +1948,75 @@ if (window.opener) {
     }
   });
 
+  // Daily learning reminders & Web Push subscription endpoints (strictly validated)
+  const ReminderSchema = z.object({
+    enabled: z.boolean(),
+    timeLocal: z.string().regex(/^\d{2}:\d{2}$/),
+    days: z.array(z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])).max(7),
+    dailyTargetMinutes: z.number().int().min(5).max(240).optional(),
+    dailyLessonsGoal: z.number().int().min(1).max(10).optional(),
+  });
+
+  const PushSubSchema = z.object({
+    endpoint: z.string().url().max(2048),
+    keys: z.object({
+      p256dh: z.string().min(10).max(512),
+      auth: z.string().min(8).max(256),
+    }),
+  });
+
+  let latestReminderSchedule: z.infer<typeof ReminderSchema> = {
+    enabled: false,
+    timeLocal: '19:00',
+    days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+    dailyTargetMinutes: 30,
+    dailyLessonsGoal: 1,
+  };
+  const pushEndpoints = new Set<string>();
+
+  app.get('/api/reminders', (_req: Request, res: Response) => {
+    res.json({ ok: true, reminder: latestReminderSchedule });
+  });
+
+  app.post('/api/reminders', (req: Request, res: Response) => {
+    const parsed = ReminderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid reminder schedule payload.' });
+      return;
+    }
+    latestReminderSchedule = parsed.data;
+    res.json({ ok: true, reminder: latestReminderSchedule });
+  });
+
+  app.get('/api/push/subscribe', (_req: Request, res: Response) => {
+    const configured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+    res.json({
+      configured,
+      publicKey: configured ? process.env.VAPID_PUBLIC_KEY : null,
+      subscriptionCount: pushEndpoints.size,
+      message: configured
+        ? 'Web Push VAPID keys configured.'
+        : 'VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are not configured on the server. In-app and local browser alerts are active.',
+    });
+  });
+
+  app.post('/api/push/subscribe', (req: Request, res: Response) => {
+    const parsed = PushSubSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid push subscription object.' });
+      return;
+    }
+    const configured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+    pushEndpoints.add(parsed.data.endpoint);
+    res.json({
+      ok: true,
+      configured,
+      message: configured
+        ? 'Push subscription registered.'
+        : 'Subscription recorded in session; configure VAPID keys to enable background push delivery.',
+    });
+  });
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });

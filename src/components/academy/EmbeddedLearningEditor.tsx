@@ -236,22 +236,9 @@ export const EmbeddedLearningEditor: React.FC<EmbeddedLearningEditorProps> = ({
       language: languageId,
       updatedAt: now,
     };
-    const extraFiles: ProjectFile[] =
-      languageId === 'css'
-        ? [
-            {
-              id: `ac_html_${now}`,
-              name: 'index.html',
-              path: 'index.html',
-              language: 'html',
-              updatedAt: now,
-              content: `<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <link rel="stylesheet" href="./${fileName}" />\n  </head>\n  <body>\n    <main class="card highlight-card box-card grid pricing bento">\n      <div class="tile plan featured badge"><h2>CodeLab CSS Sandbox</h2><p>Edit ${fileName} freely in the IDE!</p></div>\n    </main>\n  </body>\n</html>`,
-            },
-          ]
-        : [];
     await createImportedProject(
       `Academy: ${fileName}`,
-      [projectFile, ...extraFiles],
+      [projectFile],
       []
     );
     setActiveSection('playground');
@@ -282,7 +269,7 @@ export const EmbeddedLearningEditor: React.FC<EmbeddedLearningEditorProps> = ({
             className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-cyan-500 disabled:opacity-60"
           >
             <Play className="h-3.5 w-3.5" />
-            <span>{running ? 'Running...' : languageId === 'html' || languageId === 'css' ? 'Render Preview' : 'Run Code'}</span>
+            <span>{running ? 'Running...' : 'Run Python'}</span>
           </button>
 
           <button
@@ -332,28 +319,23 @@ export const EmbeddedLearningEditor: React.FC<EmbeddedLearningEditorProps> = ({
         className={`${expanded ? 'h-[45vh]' : heightClass} overflow-auto border-b border-slate-200 dark:border-[#1E2D45]`}
       />
 
-      {/* Optional stdin input for console languages */}
-      {(languageId === 'python' ||
-        languageId === 'c' ||
-        languageId === 'cpp' ||
-        languageId === 'java') && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 dark:border-[#1E2D45] dark:bg-[#050B16]">
-          <label
-            htmlFor={`stdin-${fileName}`}
-            className="font-mono text-[11px] font-medium text-slate-500 dark:text-[#718096]"
-          >
-            Program Input (stdin):
-          </label>
-          <input
-            id={`stdin-${fileName}`}
-            type="text"
-            value={stdinText}
-            onChange={(e) => setStdinText(e.target.value)}
-            placeholder="Optional input lines (use \\n or space)..."
-            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-cyan-500 focus:outline-none dark:border-[#1E2D45] dark:bg-[#091426] dark:text-[#F1F5F9]"
-          />
-        </div>
-      )}
+      {/* Optional stdin input for Python scripts */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 dark:border-[#1E2D45] dark:bg-[#050B16]">
+        <label
+          htmlFor={`stdin-${fileName}`}
+          className="font-mono text-[11px] font-medium text-slate-500 dark:text-[#718096]"
+        >
+          Program Input (stdin):
+        </label>
+        <input
+          id={`stdin-${fileName}`}
+          type="text"
+          value={stdinText}
+          onChange={(e) => setStdinText(e.target.value)}
+          placeholder="Optional input lines (use \\n or space)..."
+          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-cyan-500 focus:outline-none dark:border-[#1E2D45] dark:bg-[#091426] dark:text-[#F1F5F9]"
+        />
+      </div>
 
       {/* Output / Preview / Limitation Area */}
       {runResult && (

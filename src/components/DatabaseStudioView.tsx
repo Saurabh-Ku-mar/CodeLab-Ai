@@ -15,7 +15,9 @@ import { getSupabaseClient, getSupabaseConfig } from '../lib/supabase/client';
 import { useAuthStore } from '../store/useAuthStore';
 import { useIdeStore } from '../store/useIdeStore';
 
-type DbTab = 'tables' | 'sql' | 'storage' | 'realtime';
+import { runPyodideOnce } from '../lib/academy/runtimeRunner';
+
+type DbTab = 'sqlite' | 'tables' | 'sql' | 'storage' | 'realtime';
 
 const CORE_MIGRATION_SQL = `-- CodeLab AI Core Supabase Migration (Run in Supabase SQL Editor)
 create table if not exists public.projects (
@@ -61,6 +63,26 @@ export const DatabaseStudioView: React.FC<DatabaseStudioViewProps> = ({ onOpenAu
 
   const [sqlDraft, setSqlDraft] = useState(CORE_MIGRATION_SQL);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [sqliteScript, setSqliteScript] = useState(
+    `CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT, score INT);\nINSERT INTO students (name, score) VALUES ('Asha', 92), ('Ravi', 78), ('Neha', 88);\nSELECT name, score FROM students WHERE score >= 80 ORDER BY score DESC;`
+  );
+  const [sqliteOut, setSqliteOut] = useState('');
+  const [sqliteErr, setSqliteErr] = useState('');
+  const [sqliteRunning, setSqliteRunning] = useState(false);
+
+  const runSqliteLab = async () => {
+    setSqliteRunning(true);
+    setSqliteOut('');
+    setSqliteErr('');
+    try {
+      const py = `import sqlite3\nconn = sqlite3.connect(":memory:")\ncur = conn.cursor()\nstmts = [s.strip() for s in ${JSON.stringify(sqliteScript)}.split(";") if s.strip()]\nfor st in stmts:\n    cur.execute(st)\n    if st.lower().startswith(("select", "pragma", "with")):\n        cols = [d[0] for d in (cur.description or [])]\n        rows = cur.fetchall()\n        print(" | ".join(cols))\n        for r in rows:\n            print(" | ".join(str(x) for x in r))\nconn.commit()\n`;
+      const res = await runPyodideOnce(py, 'sqlite_lab.py');
+      setSqliteOut(res.stdout || 'SQL executed cleanly (no rows returned).');
+      setSqliteErr(res.stderr);
+    } finally {
+      setSqliteRunning(false);
+    }
+  };
 
   const loadSchemaTables = async () => {
     const cfg = getSupabaseConfig();
@@ -190,7 +212,8 @@ export const DatabaseStudioView: React.FC<DatabaseStudioViewProps> = ({ onOpenAu
       <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1.5 text-xs dark:border-[#1E2D45] dark:bg-[#091426]">
         {(
           [
-            { id: 'tables', label: 'Tables & Data', icon: Table2 },
+            { id: 'sqlite', label: 'SQLite Lab (Pyodide)', icon: Database },
+            { id: 'tables', label: 'Supabase Tables', icon: Table2 },
             { id: 'sql', label: 'SQL & Migrations', icon: Shield },
             { id: 'storage', label: 'Storage Bucket', icon: FolderOpen },
             { id: 'realtime', label: 'Realtime Channel', icon: Radio },
@@ -509,6 +532,52 @@ export const DatabaseStudioView: React.FC<DatabaseStudioViewProps> = ({ onOpenAu
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )}
+      {tab === 'sqlite' && (
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-xs dark:border-[#1E2D45] dark:bg-[#091426]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Interactive SQLite Lab (Python sqlite3 in Browser)
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-[#A8B6C8]">
+                Run real SQL queries inside an isolated in-memory SQLite database via Pyodide — zero backend setup needed.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={sqliteRunning}
+              onClick={() => void runSqliteLab()}
+              className="rounded-lg bg-cyan-600 px-4 py-2 font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+            >
+              {sqliteRunning ? 'Running SQL...' : 'Run SQLite Query'}
+            </button>
+          </div>
+          <textarea
+            rows={7}
+            value={sqliteScript}
+            onChange={(e) => setSqliteScript(e.target.value)}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 focus:border-cyan-500 focus:outline-none dark:border-[#1E2D45] dark:bg-[#050B16] dark:text-cyan-200"
+          />
+          {sqliteErr && (
+            <pre className="overflow-auto rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 font-mono text-[11px] text-rose-700 dark:text-rose-200">
+              {sqliteErr}
+            </pre>
+          )}
+          {sqliteOut && (
+            <pre className="overflow-auto rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 font-mono text-[11px] text-emerald-800 dark:text-emerald-200">
+              {sqliteOut}
+            </pre>
+          )}
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-[#1E2D45] dark:bg-[#101D30]">
+            <div className="mb-1 font-semibold text-slate-800 dark:text-white">
+              Safe Parameterized Python Example (Prevent SQL Injection)
+            </div>
+            <pre className="overflow-auto font-mono text-[11px] text-cyan-700 dark:text-cyan-300">
+              {`cur.execute("SELECT name, score FROM students WHERE score >= ?", (80,))`}
+            </pre>
           </div>
         </div>
       )}

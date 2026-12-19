@@ -1,6 +1,5 @@
 import { transform } from 'sucrase';
 import { bundleWebProject } from '../bundler';
-import { getSandboxClientId } from '../sandboxClient';
 import type { AcademyLanguageId, AcademyTestCase } from '../../types/academy';
 import type { Project, ProjectFile } from '../../types/ide';
 
@@ -290,178 +289,21 @@ export function buildWebPreviewDoc(
   };
 }
 
-async function tryRunInLinuxSandbox(
-  languageId: 'c' | 'cpp' | 'java' | 'php',
-  code: string,
-  fileName: string,
-  stdin = ''
-): Promise<AcademyRunResult> {
-  const start = performance.now();
-  const runtimeNames: Record<'c' | 'cpp' | 'java' | 'php', string> = {
-    c: 'Isolated Linux Sandbox (GCC)',
-    cpp: 'Isolated Linux Sandbox (G++)',
-    java: 'Isolated Linux Sandbox (OpenJDK)',
-    php: 'Isolated Linux Sandbox (PHP CLI)',
-  };
-
-  try {
-    const statusRes = await fetch('/api/sandbox/status');
-    if (!statusRes.ok) {
-      throw new Error('Sandbox status endpoint unavailable.');
-    }
-    const status = (await statusRes.json()) as { configured?: boolean; reason?: string };
-    if (!status.configured) {
-      return {
-        executed: false,
-        languageId,
-        runtimeLabel: runtimeNames[languageId],
-        stdout: '',
-        stderr: '',
-        durationMs: Math.round(performance.now() - start),
-        unavailableReason:
-          status.reason ||
-          `${languageId.toUpperCase()} compilation & execution requires an isolated server Linux sandbox (E2B_API_KEY not configured). Code editing, syntax highlighting, lessons, quizzes, structural checks, and the AI Tutor remain fully active.`,
-      };
-    }
-
-    const clientId = getSandboxClientId();
-    const safeFile =
-      languageId === 'java'
-        ? 'Main.java'
-        : fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `main.${languageId}`;
-
-    const createRes = await fetch('/api/sandbox/sessions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-sandbox-client-id': clientId,
-      },
-      body: JSON.stringify({
-        label: `academy-${languageId}`,
-        files: [
-          { path: safeFile, content: code },
-          ...(stdin ? [{ path: '.academy_stdin.txt', content: stdin }] : []),
-        ],
-      }),
-    });
-
-    if (!createRes.ok) {
-      const errBody = (await createRes.json().catch(() => ({}))) as { error?: string };
-      return {
-        executed: false,
-        languageId,
-        runtimeLabel: runtimeNames[languageId],
-        stdout: '',
-        stderr: errBody.error || 'Could not start isolated sandbox session.',
-        durationMs: Math.round(performance.now() - start),
-        unavailableReason: errBody.error || 'Sandbox session could not be started.',
-      };
-    }
-
-    const session = (await createRes.json()) as { id: string; token: string };
-    const stdinRedir = stdin ? ' < .academy_stdin.txt' : '';
-    const cmdMap: Record<'c' | 'cpp' | 'java' | 'php', string> = {
-      c: `gcc "${safeFile}" -o /tmp/academy_bin && /tmp/academy_bin${stdinRedir}`,
-      cpp: `g++ -std=c++20 "${safeFile}" -o /tmp/academy_bin && /tmp/academy_bin${stdinRedir}`,
-      java: `javac "${safeFile}" && java Main${stdinRedir}`,
-      php: `php -f "${safeFile}"${stdinRedir}`,
-    };
-
-    try {
-      const execRes = await fetch(`/api/sandbox/sessions/${session.id}/exec`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-sandbox-token': session.token,
-          'x-sandbox-client-id': clientId,
-        },
-        body: JSON.stringify({ command: cmdMap[languageId] }),
-      });
-
-      const execData = (await execRes.json().catch(() => ({}))) as {
-        stdout?: string;
-        stderr?: string;
-        error?: string;
-      };
-
-      return {
-        executed: execRes.ok,
-        languageId,
-        runtimeLabel: runtimeNames[languageId],
-        stdout: execData.stdout || '',
-        stderr: execData.stderr || execData.error || '',
-        durationMs: Math.round(performance.now() - start),
-      };
-    } finally {
-      void fetch(`/api/sandbox/sessions/${session.id}`, {
-        method: 'DELETE',
-        headers: {
-          'x-sandbox-token': session.token,
-          'x-sandbox-client-id': clientId,
-        },
-      }).catch(() => undefined);
-    }
-  } catch {
-    return {
-      executed: false,
-      languageId,
-      runtimeLabel: runtimeNames[languageId],
-      stdout: '',
-      stderr: '',
-      durationMs: Math.round(performance.now() - start),
-      unavailableReason: `${languageId.toUpperCase()} execution requires an isolated Linux sandbox (E2B_API_KEY). Syntax editing, lessons, quizzes, and AI Tutor work locally.`,
-    };
-  }
-}
-
 export async function runAcademyCode(
   languageId: AcademyLanguageId,
   code: string,
   fileName: string,
   stdin = ''
 ): Promise<AcademyRunResult> {
-  if (languageId === 'python') {
-    const res = await runPyodideOnce(code, fileName, stdin);
-    return {
-      executed: true,
-      languageId,
-      runtimeLabel: 'Browser Python 3 (Pyodide)',
-      stdout: res.stdout,
-      stderr: res.stderr,
-      durationMs: res.durationMs,
-    };
-  }
-
-  if (languageId === 'javascript' || languageId === 'typescript') {
-    const res = await runJsWorkerOnce(code, fileName, languageId === 'typescript');
-    return {
-      executed: true,
-      languageId,
-      runtimeLabel:
-        languageId === 'typescript'
-          ? 'Browser TypeScript (Sucrase + Worker)'
-          : 'Browser Web Worker (ES2022)',
-      stdout: res.stdout,
-      stderr: res.stderr,
-      durationMs: res.durationMs,
-    };
-  }
-
-  if (languageId === 'html' || languageId === 'css') {
-    const start = performance.now();
-    const { srcDoc, errors } = buildWebPreviewDoc(languageId, code, fileName);
-    return {
-      executed: true,
-      languageId,
-      runtimeLabel: languageId === 'html' ? 'Sandboxed HTML5 Preview' : 'Sandboxed CSS3 Preview',
-      stdout: errors.length === 0 ? 'Preview rendered cleanly inside sandboxed iframe.' : '',
-      stderr: errors.join('\n'),
-      previewSrcDoc: srcDoc,
-      durationMs: Math.round(performance.now() - start),
-    };
-  }
-
-  return tryRunInLinuxSandbox(languageId, code, fileName, stdin);
+  const res = await runPyodideOnce(code, fileName, stdin);
+  return {
+    executed: true,
+    languageId,
+    runtimeLabel: 'Browser Python 3 (Pyodide)',
+    stdout: res.stdout,
+    stderr: res.stderr,
+    durationMs: res.durationMs,
+  };
 }
 
 export function evaluateAcademyTestCases(

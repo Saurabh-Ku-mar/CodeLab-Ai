@@ -3,11 +3,14 @@ import {
   Activity,
   AlertCircle,
   BarChart3,
+  Bell,
   BookOpen,
+  Bug,
   CheckCircle2,
   ChevronDown,
   Code2,
   Database,
+  FlaskConical,
   FolderGit2,
   FolderKanban,
   Globe,
@@ -26,6 +29,7 @@ import {
   Sparkles,
   Sun,
   Target,
+  Terminal,
   Trophy,
   User,
   Wrench,
@@ -43,7 +47,6 @@ import { DocsView, HomeView, ProjectsView, SettingsView } from './components/App
 import { AuthModal } from './components/AuthModal';
 import { ComponentLibraryView } from './components/ComponentLibraryView';
 import { DatabaseStudioView } from './components/DatabaseStudioView';
-import { DevToolsView } from './components/DevToolsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AnalyticsView, DeploymentsView, GitHubIntegrationsView } from './components/GitHubAndDeployViews';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
@@ -51,8 +54,15 @@ import { PlaygroundWorkspace } from './components/PlaygroundWorkspace';
 import { ProjectDetailsView } from './components/ProjectDetailsView';
 import { ProjectLivePreviewView } from './components/ProjectLivePreviewView';
 import { PublishedTemplatesView } from './components/PublishedTemplatesView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { PerformanceStudioView, SecurityCenterView, SeoStudioView } from './components/QualityStudios';
 import { VisualBuilderView } from './components/VisualBuilderView';
+import { CodeQualitySecurityView } from './components/workspaces/CodeQualitySecurityView';
+import { DailyRemindersView } from './components/workspaces/DailyRemindersView';
+import { DebuggingLabView } from './components/workspaces/DebuggingLabView';
+import { DeveloperUtilitiesView } from './components/workspaces/DeveloperUtilitiesView';
+import { TerminalPackageWorkspace } from './components/workspaces/TerminalPackageWorkspace';
+import { TestingLabView } from './components/workspaces/TestingLabView';
 import { isAcademyLanguageId } from './data/academy';
 import { applyRouteSeo } from './lib/seoHead';
 import { useAcademyStore } from './store/useAcademyStore';
@@ -64,14 +74,14 @@ import type { AppSection } from './types/ide';
 import type { PublishedProject } from './types/templates';
 
 const PRIMARY_NAV: Array<{ id: AppSection; label: string }> = [
-  { id: 'home', label: 'Home' },
-  { id: 'academy', label: 'Academy' },
-  { id: 'academy-practice', label: 'Practice' },
-  { id: 'academy-projects', label: 'Projects' },
-  { id: 'academy-progress', label: 'My Progress' },
-  { id: 'playground', label: 'IDE' },
-  { id: 'templates', label: 'Templates' },
-  { id: 'deployments', label: 'Deploy' },
+  { id: 'home', label: 'Workspaces' },
+  { id: 'academy', label: 'Python Academy' },
+  { id: 'playground', label: 'Python IDE' },
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'debug-lab', label: 'Debug Lab' },
+  { id: 'testing-lab', label: 'Testing Lab' },
+  { id: 'database', label: 'Database' },
+  { id: 'quality', label: 'Quality' },
 ];
 
 function parseLocationRoute(): {
@@ -118,6 +128,13 @@ function parseLocationRoute(): {
     }
     if (slug) return { section: 'template-detail', slug };
   }
+  if (p === '/ide') return { section: 'playground', slug: null };
+  if (p === '/terminal') return { section: 'terminal', slug: null };
+  if (p === '/debug') return { section: 'debug-lab', slug: null };
+  if (p === '/testing') return { section: 'testing-lab', slug: null };
+  if (p === '/quality') return { section: 'quality', slug: null };
+  if (p === '/utilities') return { section: 'devtools', slug: null };
+  if (p === '/reminders') return { section: 'reminders', slug: null };
   if (p === '/admin/projects' || p === '/admin') {
     return { section: 'admin-projects', slug: null };
   }
@@ -129,43 +146,42 @@ const ALL_STUDIOS_MENU: Array<{
   items: Array<{ id: AppSection; label: string; icon: React.ComponentType<{ className?: string }> }>;
 }> = [
   {
-    group: 'Academy & Learning',
+    group: 'Learn Python (Bilingual EN / हिंदी)',
     items: [
-      { id: 'academy', label: 'CodeLab Academy (9 Courses)', icon: GraduationCap },
-      { id: 'academy-practice', label: 'Practice & Quiz Arena', icon: Target },
-      { id: 'academy-projects', label: 'Guided Project Tracks', icon: FolderKanban },
-      { id: 'academy-progress', label: 'My Progress & Streaks', icon: Trophy },
+      { id: 'academy', label: '1. Python Academy (40 Chapters)', icon: GraduationCap },
+      { id: 'academy-practice', label: 'Practice & Daily Challenge', icon: Target },
+      { id: 'academy-projects', label: 'Guided Python Projects', icon: FolderKanban },
+      { id: 'academy-progress', label: 'Weekly Report & Streaks', icon: Trophy },
+      { id: 'reminders', label: 'Daily Reminders & Goals', icon: Bell },
     ],
   },
   {
-    group: 'Create & Design',
+    group: 'Code, Run & Debug',
     items: [
-      { id: 'home', label: 'Dashboard Overview', icon: Home },
-      { id: 'visual-builder', label: 'Visual Drag & Drop Builder', icon: LayoutTemplate },
-      { id: 'ai-builder', label: 'AI Website Builder', icon: Sparkles },
-      { id: 'templates', label: 'Starter Templates (15)', icon: LayoutGrid },
-      { id: 'components', label: 'Component Library', icon: Layers },
+      { id: 'home', label: 'All 14 Workspaces Dashboard', icon: Home },
+      { id: 'playground', label: '2. Python IDE (Monaco + Pyodide)', icon: Code2 },
+      { id: 'projects', label: '3. Project Lab (Multi-File)', icon: FolderKanban },
+      { id: 'terminal', label: '4. Terminal & Package Manager', icon: Terminal },
+      { id: 'debug-lab', label: '5. Debugging Lab (Tracebacks)', icon: Bug },
+      { id: 'testing-lab', label: '6. Testing Lab (unittest)', icon: FlaskConical },
     ],
   },
   {
-    group: 'Developer & Backend',
+    group: 'Backend, Security & Quality',
     items: [
-      { id: 'playground', label: 'Code Editor & Preview', icon: Code2 },
-      { id: 'database', label: 'Supabase Database Studio', icon: Database },
-      { id: 'api-playground', label: 'API Playground', icon: Send },
-      { id: 'devtools', label: '17 Developer Tools', icon: Wrench },
+      { id: 'api-playground', label: '7. API Studio (HTTP + httpx)', icon: Send },
+      { id: 'database', label: '8. Database Studio (SQLite + Supabase)', icon: Database },
+      { id: 'integrations', label: '9. Git & GitHub Studio', icon: FolderGit2 },
+      { id: 'quality', label: '10. Code Quality & Security', icon: ShieldCheck },
     ],
   },
   {
-    group: 'Quality, Manage & Deploy',
+    group: 'Deploy, AI & Utilities',
     items: [
-      { id: 'projects', label: 'My Websites & Cloud Sync', icon: FolderKanban },
-      { id: 'seo', label: 'SEO Studio & Sitemaps', icon: Globe },
-      { id: 'security', label: 'Security & OSV Center', icon: ShieldCheck },
-      { id: 'performance', label: 'Performance & WCAG Audit', icon: Activity },
-      { id: 'analytics', label: 'Analytics & Fair-Use', icon: BarChart3 },
-      { id: 'integrations', label: 'GitHub Integration', icon: FolderGit2 },
-      { id: 'deployments', label: 'Vercel & Export Deploy', icon: Rocket },
+      { id: 'deployments', label: '11. Build & Deploy Studio', icon: Rocket },
+      { id: 'ai-builder', label: '12. AI Coding Assistant', icon: Sparkles },
+      { id: 'devtools', label: '13. Developer Utilities', icon: Wrench },
+      { id: 'templates', label: '14. Project Templates', icon: LayoutGrid },
       { id: 'docs', label: 'Documentation', icon: BookOpen },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
@@ -274,12 +290,32 @@ export default function App() {
       if (window.location.pathname !== '/admin/projects') {
         window.history.pushState(null, '', '/admin/projects');
       }
+    } else if (section === 'playground') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/ide') window.history.pushState(null, '', '/ide');
+    } else if (section === 'terminal') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/terminal') window.history.pushState(null, '', '/terminal');
+    } else if (section === 'debug-lab') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/debug') window.history.pushState(null, '', '/debug');
+    } else if (section === 'testing-lab') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/testing') window.history.pushState(null, '', '/testing');
+    } else if (section === 'quality') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/quality') window.history.pushState(null, '', '/quality');
+    } else if (section === 'devtools') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/utilities') window.history.pushState(null, '', '/utilities');
+    } else if (section === 'reminders') {
+      setSelectedSlug(null);
+      if (window.location.pathname !== '/reminders') window.history.pushState(null, '', '/reminders');
     } else {
       setSelectedSlug(null);
       if (
-        window.location.pathname.startsWith('/templates') ||
-        window.location.pathname.startsWith('/admin') ||
-        window.location.pathname.startsWith('/academy')
+        window.location.pathname !== '/' &&
+        !window.location.pathname.startsWith('/templates')
       ) {
         window.history.pushState(null, '', '/');
       }
@@ -453,31 +489,34 @@ export default function App() {
       case 'academy':
         return academyViewMode === 'course' ? (
           <CourseLessonView
-            languageId={activeAcademyLang}
+            languageId="python"
             lessonSlug={activeAcademyLessonSlug}
-            onSelectLesson={(lang, slug) => openAcademyCourse(lang, slug)}
-            onBackToAcademy={() => navigate('academy')}
+            onNavigateLesson={(lang, slug) => openAcademyCourse(lang, slug)}
+            onBack={() => navigate('academy')}
           />
         ) : (
           <AcademyHomeView
-            onOpenCourse={(lang, slug) => openAcademyCourse(lang, slug)}
-            onOpenPractice={() => navigate('academy-practice')}
-            onOpenProjects={() => navigate('academy-projects')}
-            onOpenProgress={() => navigate('academy-progress')}
+            onOpenLesson={(lang, slug) => openAcademyCourse(lang, slug)}
           />
         );
       case 'academy-practice':
-        return <AcademyPracticeView />;
+        return <AcademyPracticeView onBack={() => navigate('academy')} />;
       case 'academy-projects':
-        return <AcademyProjectsView />;
+        return <AcademyProjectsView onBack={() => navigate('academy')} />;
       case 'academy-progress':
-        return (
-          <AcademyProgressView
-            onOpenCourse={(lang, slug) => openAcademyCourse(lang, slug)}
-          />
-        );
+        return <AcademyProgressView onBack={() => navigate('academy')} />;
       case 'playground':
         return <PlaygroundWorkspace />;
+      case 'terminal':
+        return <TerminalPackageWorkspace />;
+      case 'debug-lab':
+        return <DebuggingLabView />;
+      case 'testing-lab':
+        return <TestingLabView />;
+      case 'quality':
+        return <CodeQualitySecurityView />;
+      case 'reminders':
+        return <DailyRemindersView />;
       case 'visual-builder':
         return <VisualBuilderView />;
       case 'ai':
@@ -546,7 +585,7 @@ export default function App() {
       case 'deployments':
         return <DeploymentsView />;
       case 'devtools':
-        return <DevToolsView />;
+        return <DeveloperUtilitiesView />;
       case 'docs':
         return <DocsView onOpenShortcuts={() => setShortcutsOpen(true)} />;
       case 'settings':
@@ -681,6 +720,8 @@ export default function App() {
             >
               <Keyboard className="h-4 w-4" />
             </button>
+
+            <PWAInstallButton />
 
             <button
               type="button"

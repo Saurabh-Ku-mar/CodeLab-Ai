@@ -658,14 +658,66 @@ export const DeploymentsView: React.FC = () => {
               onClick={() =>
                 createFile(
                   'Dockerfile',
-                  `FROM nginx:alpine\nCOPY . /usr/share/nginx/html\nEXPOSE 80\nCMD ["nginx", "-g", "daemon off;"]\n`
+                  `FROM python:3.12-slim\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\nEXPOSE 8000\nCMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]\n`
                 )
               }
               className="rounded-lg border border-slate-200 p-3 text-left hover:border-cyan-500 dark:border-[#1E2D45]"
             >
-              <div className="font-semibold">+ Add Dockerfile</div>
-              <div className="mt-0.5 text-[11px] text-slate-500">Static Nginx container build</div>
+              <div className="font-semibold">+ Add Python Dockerfile</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">Python 3.12 + uvicorn container</div>
             </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                createFile(
+                  'requirements.txt',
+                  `fastapi>=0.115.0\nuvicorn[standard]>=0.30.0\npydantic>=2.8.0\n`
+                )
+              }
+              className="rounded-lg border border-slate-200 p-3 text-left hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <div className="font-semibold">+ Add requirements.txt</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">Pinned Python runtime dependencies</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => createFile('runtime.txt', 'python-3.12.7\n')}
+              className="rounded-lg border border-slate-200 p-3 text-left hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <div className="font-semibold">+ Add runtime.txt</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">Python version pin for PaaS hosts</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                createFile('Procfile', 'web: uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}\n')
+              }
+              className="rounded-lg border border-slate-200 p-3 text-left hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <div className="font-semibold">+ Add Procfile</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">Railway / Render / Heroku start command</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                createFile(
+                  'pyproject.toml',
+                  `[project]\nname = "codelab-python-app"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n\n[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = false\n`
+                )
+              }
+              className="rounded-lg border border-slate-200 p-3 text-left hover:border-cyan-500 dark:border-[#1E2D45]"
+            >
+              <div className="font-semibold">+ Add pyproject.toml</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">Ruff &amp; mypy project config</div>
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+            <strong>Python Hosting Note:</strong> Static Vercel hosting cannot run persistent Python servers (like long-running FastAPI/uvicorn processes). Use the generated Dockerfile / Procfile to deploy Python backends to Docker, Railway, Fly.io, Render, or a VPS.
           </div>
 
           <button

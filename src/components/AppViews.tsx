@@ -46,98 +46,62 @@ export const HomeView: React.FC = () => {
   const createProjectFromTemplate = useIdeStore((s) => s.createProjectFromTemplate);
 
   const studios = [
-    {
-      section: 'academy' as const,
-      icon: GraduationCap,
-      title: 'CodeLab Academy',
-      desc: 'Beginner-first courses in English & Hinglish across 9 languages with live coding, practice drills, 27 guided projects & AI tutor.',
-    },
-    {
-      section: 'visual-builder' as const,
-      icon: LayoutTemplate,
-      title: 'Create Studio',
-      desc: 'Visual drag-and-drop builder, responsive canvas, design tokens, and reusable UI blocks synced directly to code.',
-    },
-    {
-      section: 'playground' as const,
-      icon: FileCode2,
-      title: 'Developer Studio',
-      desc: 'CodeMirror 6 (default) + optional Monaco editor, npm Package Manager, Pyodide Python, and sandboxed live preview.',
-    },
-    {
-      section: 'database' as const,
-      icon: Database,
-      title: 'Backend & API Studio',
-      desc: 'Supabase PostgREST tables, SQL migrations & RLS checks, Storage browser, Realtime, and REST API Playground.',
-    },
-    {
-      section: 'security' as const,
-      icon: ShieldCheck,
-      title: 'Quality & Security',
-      desc: 'Source secret scanner, OSV CVE lookups, SEO metadata & sitemap generator, WCAG checks, and live URL header audit.',
-    },
-    {
-      section: 'deployments' as const,
-      icon: Rocket,
-      title: 'Manage & Deploy',
-      desc: 'GitHub OAuth repo import/push, Vercel preview & production deployments, Dockerfiles, and ZIP bundles.',
-    },
-    {
-      section: 'ai-builder' as const,
-      icon: Sparkles,
-      title: 'AI Studio',
-      desc: 'Generate multi-file websites, review inline diffs, and run AI-assisted security, SEO, and code refactoring.',
-    },
+    { section: 'academy' as const, icon: GraduationCap, title: '1. Python Academy', desc: '40 bilingual chapters (English & हिंदी) across 5 stages with runnable Pyodide code, MCQs, and sequential unlocking.' },
+    { section: 'playground' as const, icon: FileCode2, title: '2. Python IDE', desc: 'Monaco Editor (primary) + CodeMirror 6 with Pyodide Web Worker, input(), stdout/stderr, and optional Linux sandbox.' },
+    { section: 'projects' as const, icon: FolderPlus, title: '3. Project Lab', desc: 'Multi-file Python workspace with folders, ZIP import/export, snapshots, and main.py execution.' },
+    { section: 'terminal' as const, icon: Play, title: '4. Terminal & Packages', desc: 'Real Python 3 REPL, micropip package manager, requirements.txt export, and isolated backend Linux shell.' },
+    { section: 'debug-lab' as const, icon: ShieldCheck, title: '5. Debugging Lab', desc: 'Interactive traceback parser for Syntax/Name/Type/Value/Indentation errors, before/after diff, and AI assist.' },
+    { section: 'testing-lab' as const, icon: Activity, title: '6. Testing Lab', desc: 'Run real Python unittest / pytest-style test suites directly inside an isolated Pyodide Web Worker.' },
+    { section: 'api-playground' as const, icon: Send, title: '7. API Studio', desc: 'Test HTTP endpoints via SSRF-protected proxy and generate Python requests / httpx snippets.' },
+    { section: 'database' as const, icon: Database, title: '8. Database Studio', desc: 'Interactive in-browser SQLite Lab (sqlite3 in Pyodide) alongside Supabase tables, RLS, Storage, and Realtime.' },
+    { section: 'integrations' as const, icon: FolderGit2, title: '9. Git & GitHub Studio', desc: 'Browse repos, view commits, import projects, commit and push using session-memory tokens.' },
+    { section: 'quality' as const, icon: ShieldCheck, title: '10. Code Quality & Security', desc: 'Local Ruff-style lint, PEP 8 format, mypy-style typing checks, secret scan, and opt-in PyPI OSV audit.' },
+    { section: 'deployments' as const, icon: Rocket, title: '11. Build & Deploy Studio', desc: 'Generate Dockerfile, Procfile, runtime.txt, requirements.txt, pyproject.toml, or deploy static builds.' },
+    { section: 'ai-builder' as const, icon: Sparkles, title: '12. AI Coding Assistant', desc: 'Python-focused Gemini / OpenAI-compatible assistant with diff preview before applying changes.' },
+    { section: 'devtools' as const, icon: Wrench, title: '13. Developer Utilities', desc: 'JSON, Regex + Python re, SQL formatter, Markdown preview, Diff, Snippets, Algorithm Visualizer, Docstrings & Tree.' },
+    { section: 'templates' as const, icon: LayoutTemplate, title: '14. Project Templates', desc: 'Python-first blueprints and published interactive template previews with copyable source code.' },
   ];
 
   return (
     <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 md:px-6 md:py-10">
       {/* Hero */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 md:p-10 dark:border-[#1E2D45] dark:bg-[#091426]">
+      <section className="rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-[#091426] via-[#0C1D36] to-[#050B16] p-6 text-slate-100 shadow-2xl md:p-10">
         <div className="max-w-3xl">
-          <p className="text-xs font-semibold tracking-wide text-cyan-600 dark:text-cyan-400">
-            CodeLab AI · Build. Design. Code. Secure. Manage. Deploy.
+          <p className="text-xs font-semibold tracking-wide text-cyan-400">
+            CodeLab AI · Python Developer Ecosystem · Founded by Saurabh Kumar
           </p>
           <h1
-            className="mt-2 text-3xl font-bold tracking-tight text-slate-900 md:text-4xl dark:text-[#F1F5F9]"
+            className="mt-2 text-3xl font-bold tracking-tight text-white md:text-4xl"
             style={{ textWrap: 'balance' }}
           >
-            Complete browser-native website creation, coding, security, and deployment platform.
+            14 dedicated Python workspaces — free for everyone, bilingual in English &amp; हिंदी.
           </h1>
-          <p className="mt-4 text-sm leading-relaxed text-slate-600 md:text-base dark:text-[#A8B6C8]">
-            Create websites visually or directly in code, connect Supabase databases and REST APIs, audit SEO and security, and deploy to GitHub and Vercel from one unified workspace. Founded by Saurabh Kumar.
+          <p className="mt-4 text-sm leading-relaxed text-slate-300 md:text-base">
+            Learn through 40 hands-on chapters, write and execute real Python in Pyodide, debug tracebacks, run unit tests, query SQLite, audit code security, manage GitHub repos, and prepare production deployments — all in one platform.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => setActiveSection('academy')}
-              className="flex items-center gap-2 rounded-lg bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500"
+              className="flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-[#04101d] transition-colors hover:bg-cyan-400"
             >
               <GraduationCap className="h-4 w-4" />
-              <span>Start Learning in Academy</span>
+              <span>Start 40-Chapter Python Academy</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveSection('playground')}
-              className="flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-700 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
+              className="flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-5 py-2.5 text-sm font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
             >
               <Play className="h-4 w-4" />
-              <span>Open Code Editor</span>
+              <span>Open Python IDE</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveSection('visual-builder')}
-              className="flex items-center gap-2 rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
+              onClick={() => setActiveSection('reminders')}
+              className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/60 px-5 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:border-cyan-500/40"
             >
-              <LayoutTemplate className="h-4 w-4" />
-              <span>Visual Website Builder</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSection('templates')}
-              className="flex items-center gap-2 rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#1E2D45] dark:text-[#F1F5F9] dark:hover:bg-[#101D30]"
-            >
-              <span>Browse {PROJECT_TEMPLATES.length} Templates</span>
+              <span>Daily Goals &amp; Reminders</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
