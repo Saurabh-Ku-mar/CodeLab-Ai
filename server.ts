@@ -454,16 +454,17 @@ function buildAiPromptParts(input: AIAssistInput): { systemInstruction: string; 
 
 class GeminiAIProvider implements AIProvider {
   readonly id = 'gemini';
+  constructor(private readonly apiKeyOverride?: string) {}
   get model(): string {
     return getGeminiModel();
   }
 
   isConfigured(): boolean {
-    return Boolean(getConfiguredGeminiKey());
+    return Boolean(this.apiKeyOverride || getConfiguredGeminiKey());
   }
 
   async generateJson(systemInstruction: string, userPrompt: string, schema: Record<string, unknown>, timeoutMs = 28_000): Promise<string> {
-    const apiKey = getConfiguredGeminiKey();
+    const apiKey = this.apiKeyOverride || getConfiguredGeminiKey();
     if (!apiKey) throw new AiProviderError('AI_NOT_CONFIGURED', { code: 'AI_NOT_CONFIGURED' });
 
     const ai = new GoogleGenAI({
@@ -651,7 +652,22 @@ function getProviderLabel(id: string): string {
   return 'AI provider';
 }
 
-function selectAiProvider(requested?: string): AIProvider {
+function selectAiProvider(requested?: string, personalApiKey?: string): AIProvider {
+  // Personal credentials are request-scoped: they are never written to process.env or persisted.
+  const personalKey = personalApiKey?.trim();
+  if (personalKey) {
+    if (!requested || requested === 'auto' || requested === 'gemini') return new GeminiAIProvider(personalKey);
+    if (requested === 'deepseek') return new ChatCompletionsProvider({
+      id: 'deepseek', label: 'DeepSeek', apiKeyGetter: () => personalKey,
+      baseUrlGetter: () => process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com',
+      modelGetter: () => process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+    });
+    if (requested === 'openai') return new ChatCompletionsProvider({
+      id: 'openai', label: 'OpenAI-compatible provider', apiKeyGetter: () => personalKey,
+      baseUrlGetter: () => process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
+      modelGetter: () => process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+    });
+  }
   // Never silently switch when the caller explicitly requests a specific provider.
   if (requested === 'gemini') return geminiProvider;
   if (requested === 'deepseek') return deepseekProvider;
@@ -694,6 +710,7 @@ const AiAssistSchema = z.object({
   fileName: z.string().max(160).optional(),
   errorMessage: z.string().max(4000).optional(),
   provider: z.enum(['auto', 'gemini', 'deepseek', 'openai']).optional(),
+  apiKey: z.string().trim().min(1).max(512).optional(),
   projectFiles: z
     .array(
       z.object({
@@ -872,7 +889,7 @@ export async function createApp(): Promise<express.Express> {
       return;
     }
 
-    const provider = selectAiProvider(parsed.data.provider);
+    const provider = selectAiProvider(parsed.data.provider, parsed.data.apiKey);
     if (!provider.isConfigured()) {
       const isExplicit = parsed.data.provider && parsed.data.provider !== 'auto';
       const label = getProviderLabel(provider.id);
