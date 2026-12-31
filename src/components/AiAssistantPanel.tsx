@@ -22,7 +22,7 @@ import {
 } from '../lib/aiClient';
 import { useIdeStore } from '../store/useIdeStore';
 import { AiKeySettings } from './AiKeySettings';
-import { getPersonalAiKey, resolvePersonalAiProvider } from '../lib/aiKeyStore';
+import { getPersonalAiKey, hasPersonalAiKey, resolvePersonalAiProvider } from '../lib/aiKeyStore';
 
 type AiActionId =
   | 'generate'
@@ -256,7 +256,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {status && !status.configured && (
+        {status && !status.configured && !(['gemini', 'deepseek', 'openai'] as const).some(hasPersonalAiKey) && (
           <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
             Add a personal key below or configure a server-side provider key. Your personal key is used only for this request; local Python execution continues to work without AI.
           </div>
