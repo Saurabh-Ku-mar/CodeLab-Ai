@@ -24,6 +24,15 @@ function readKeys(): StoredKeys {
   }
 }
 
+export function resolvePersonalAiProvider(provider: AiProviderId): AiProviderId {
+  if (provider !== 'auto') return provider;
+  const keys = readKeys();
+  if (keys.gemini?.trim()) return 'gemini';
+  if (keys.deepseek?.trim()) return 'deepseek';
+  if (keys.openai?.trim()) return 'openai';
+  return 'auto';
+}
+
 export function getPersonalAiKey(provider: AiProviderId): string | undefined {
   if (provider === 'auto') return undefined;
   const key = readKeys()[provider]?.trim();
