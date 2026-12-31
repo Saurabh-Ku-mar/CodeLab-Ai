@@ -61,6 +61,22 @@ describe('AI Client Service (Frontend Request & Error Categorization)', () => {
     expect(result.requestId).toBe('req-123');
   });
 
+  it('sends a personal provider key only in the AI assist request body when supplied', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true, summary: 'ok', explanation: 'ok', provider: 'gemini', model: 'test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    await requestAiAssist(
+      { action: 'explain', prompt: 'Explain this', provider: 'gemini' },
+      { apiKey: 'personal-test-key' }
+    );
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({ provider: 'gemini', apiKey: 'personal-test-key' });
+  });
+
   it('detects Vercel FUNCTION_INVOCATION_FAILED plain-text 500 responses as BACKEND_UNAVAILABLE', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response('A server error has occurred\nFUNCTION_INVOCATION_FAILED', {
