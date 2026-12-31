@@ -239,7 +239,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">AI Assistant</h2>
           {status && (
             <span className="text-xs text-slate-500 dark:text-[#718096]">
-              · {status.configured ? `${status.provider} (${status.model})` : 'Not configured'}
+              · {status.configured ? `${status.provider} (${status.model})` : (['gemini', 'deepseek', 'openai'] as const).some(hasPersonalAiKey) ? 'Personal key ready' : 'Not configured'}
             </span>
           )}
         </div>
