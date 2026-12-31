@@ -372,14 +372,14 @@ export async function fetchAiStatus(signal?: AbortSignal): Promise<AiStatusRespo
 
 export async function requestAiAssist(
   payload: AiAssistPayload,
-  options?: { signal?: AbortSignal; timeoutMs?: number }
+  options?: { signal?: AbortSignal; timeoutMs?: number; apiKey?: string }
 ): Promise<AiAssistResult> {
   const { data } = await fetchJsonSafely(
     '/api/ai/assist',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(options?.apiKey ? { ...payload, apiKey: options.apiKey } : payload),
     },
     options
   );

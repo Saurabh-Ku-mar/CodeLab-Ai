@@ -21,6 +21,8 @@ import {
   type AiStatusResponse,
 } from '../lib/aiClient';
 import { useIdeStore } from '../store/useIdeStore';
+import { AiKeySettings } from './AiKeySettings';
+import { getPersonalAiKey, hasPersonalAiKey, resolvePersonalAiProvider } from '../lib/aiKeyStore';
 
 type AiActionId =
   | 'generate'
@@ -164,6 +166,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       content: f.content.slice(0, 2000),
     }));
 
+    const personalProvider = resolvePersonalAiProvider(provider);
+    const personalApiKey = getPersonalAiKey(personalProvider);
+
     try {
       const data = await requestAiAssist(
         {
@@ -173,10 +178,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           language: activeFile?.language || 'python',
           fileName: activeFile?.path,
           errorMessage: latestError,
-          provider,
+          provider: personalProvider,
           projectFiles,
         },
-        { signal: controller.signal }
+        { signal: controller.signal, apiKey: personalApiKey }
       );
       setResult(data);
       setShowDiff(true);
@@ -234,7 +239,7 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">AI Assistant</h2>
           {status && (
             <span className="text-xs text-slate-500 dark:text-[#718096]">
-              · {status.configured ? `${status.provider} (${status.model})` : 'Not configured'}
+              · {status.configured ? `${status.provider} (${status.model})` : (['gemini', 'deepseek', 'openai'] as const).some(hasPersonalAiKey) ? 'Personal key ready' : 'Not configured'}
             </span>
           )}
         </div>
@@ -251,13 +256,13 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {status && !status.configured && (
+        {status && !status.configured && !(['gemini', 'deepseek', 'openai'] as const).some(hasPersonalAiKey) && (
           <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-            AI assistance requires a server-side <code className="font-mono">GEMINI_API_KEY</code>,{' '}
-            <code className="font-mono">DEEPSEEK_API_KEY</code>, or{' '}
-            <code className="font-mono">OPENAI_API_KEY</code> environment variable on the backend. All local editing, Python WASM execution, and developer tools continue to operate normally without it.
+            Add a personal key below or configure a server-side provider key. Your personal key is used only for this request; local Python execution continues to work without AI.
           </div>
         )}
+
+        <AiKeySettings />
 
         {/* Context Banner */}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#A8B6C8]">
