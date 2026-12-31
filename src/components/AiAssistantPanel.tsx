@@ -22,7 +22,7 @@ import {
 } from '../lib/aiClient';
 import { useIdeStore } from '../store/useIdeStore';
 import { AiKeySettings } from './AiKeySettings';
-import { getPersonalAiKey } from '../lib/aiKeyStore';
+import { getPersonalAiKey, resolvePersonalAiProvider } from '../lib/aiKeyStore';
 
 type AiActionId =
   | 'generate'
@@ -166,6 +166,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       content: f.content.slice(0, 2000),
     }));
 
+    const personalProvider = resolvePersonalAiProvider(provider);
+    const personalApiKey = getPersonalAiKey(personalProvider);
+
     try {
       const data = await requestAiAssist(
         {
@@ -175,10 +178,10 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           language: activeFile?.language || 'python',
           fileName: activeFile?.path,
           errorMessage: latestError,
-          provider,
+          provider: personalProvider,
           projectFiles,
         },
-        { signal: controller.signal, apiKey: getPersonalAiKey(provider) }
+        { signal: controller.signal, apiKey: personalApiKey }
       );
       setResult(data);
       setShowDiff(true);
